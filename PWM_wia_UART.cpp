@@ -30,7 +30,7 @@ long last_left_encoder = 0;
 long last_right_encoder = 0;
 
 long last_speed_left_encoder = 0, last_speed_right_encoder = 0;
-float leftWheelSpeed = 0.0, rightWheelSpeed = 0.0;
+// float leftWheelSpeed = 0.0, rightWheelSpeed = 0.0;
 float vlSpeedFiltered = 0.0, vrSpeedFiltered = 0.0;
 uint32_t lastSpeedTime = 0;
 
@@ -58,23 +58,34 @@ float prevErrorRight = 0;
 uint32_t lastPIDTime = 0;
 
 // Переменные компенсации прямолинейного движения
-bool goingStraight = false;  // Флаг, указывающий, что робот едет прямо (угловая скорость ≈ 0)
-long leftBase = 0;           // Значение left_encoder_value в момент начала прямолинейного движения
-long rightBase = 0;          // Значение right_encoder_value в момент начала прямолинейного движения
+bool goingStraight =
+    false;  // Флаг, указывающий, что робот едет прямо (угловая скорость ≈ 0)
+long leftBase =
+    0;  // Значение left_encoder_value в момент начала прямолинейного движения
+long rightBase =
+    0;  // Значение right_encoder_value в момент начала прямолинейного движения
+
+float distanceOverMovement = 0.0;
+float prevXPos = 0.0, prevYPos = 0.0, prevTheta = 0.0;
+float commandDistance = 0.0;
 
 void processCommand(String command);
 void setMotorsPWM(int leftA, int leftB, int rightA, int rightB);
 void setRobotVelocity(float linearVelocity, float angularVelocity);
-bool parseSetCoeff(const String& command, float* Kp, float* Ki, float* Kd, float* Kff);
+bool parseSetCoeff(const String& command, float* Kp, float* Ki, float* Kd,
+                   float* Kff);
 bool parseSetPWM(const String& command, int* leftA_PWM, int* leftB_PWM,
                  int* rightA_PWM, int* rightB_PWM);
 bool parseSetPose(const String& command, float* x, float* y, float* th);
 bool parseSetSpeed(const String& command, int* speedLeft, int* speedRight);
-bool parseSetRobotVelocity(const String& command, float* linearVelocity, float* angularVelocity);
+bool parseSetRobotVelocity(const String& command, float* linearVelocity,
+                           float* angularVelocity);
+bool parseMotionParameter(const String& command, float* distance);
 void computeWheelsPID();
 void updateOdometry();
 void computeSpeed();
 void resetPID();
+void computeDistance();
 
 /**
  * Обработчики прерываний для энкодеров:
@@ -150,14 +161,18 @@ void loop() {
 
   static uint32_t printTimer = 0;
   if (millis() - printTimer > 200) {
+    if (commandDistance<=distanceOverMovement):
+      setMotorsPWM(0, 0, 0, 0);
     Serial.printf("POS X=%.2f Y=%.2f Th=%.2f ", xPos, yPos, theta);
     Serial.printf("ENC L=%ld R=%ld ", left_encoder_value, right_encoder_value);
     Serial.printf("SPD L=%.2f mm/s R=%.2f mm/s\n", vlSpeedFiltered,
                   vrSpeedFiltered);
     Serial.printf("Target L=%.2f mm/s R=%.2f mm/s\n", targetLeftWheelSpeed,
                   targetRightWheelSpeed);
-    printTimer = millis();
+    Serial.printf("Last Distance=%.2f m\n", distanceOverMovement);
+    computeDistance();
 
+    printTimer = millis();
     // if(targetLeftWheelSpeed<0.01)
     //   targetLeftWheelSpeed = 0;
     // if(targetRightWheelSpeed<0.01)
@@ -190,7 +205,8 @@ void computeWheelsPID() {
   // Вычисляем интервал dt (в секундах)
   uint32_t now = millis();
   float dt = (now - lastPIDTime) / 1000.0f;
-  // Если dt слишком мал, задаём минимальное значение, чтобы избежать деления на 0
+  // Если dt слишком мал, задаём минимальное значение, чтобы избежать деления на
+  // 0
   if (dt < 0.001f) dt = 0.001f;
   lastPIDTime = now;
 
@@ -203,8 +219,10 @@ void computeWheelsPID() {
   errorLeftIntegral += errorLeft * dt;
   errorRightIntegral += errorRight * dt;
   // Ограничиваем интеграл, чтобы избежать «windup»
-  errorLeftIntegral = constrain(errorLeftIntegral, -integralLimit, integralLimit);
-  errorRightIntegral = constrain(errorRightIntegral, -integralLimit, integralLimit);
+  errorLeftIntegral =
+      constrain(errorLeftIntegral, -integralLimit, integralLimit);
+  errorRightIntegral =
+      constrain(errorRightIntegral, -integralLimit, integralLimit);
 
   // Вычисляем производную ошибки
   float derivativeLeft = (errorLeft - prevErrorLeft) / dt;
@@ -215,23 +233,28 @@ void computeWheelsPID() {
   prevErrorRight = errorRight;
 
   // Вычисляем PID-выход для каждого колеса
-  float pidLeft  = pidKp * errorLeft  + pidKi * errorLeftIntegral  + pidKd * derivativeLeft;
-  float pidRight = pidKp * errorRight + pidKi * errorRightIntegral + pidKd * derivativeRight;
+  float pidLeft =
+      pidKp * errorLeft + pidKi * errorLeftIntegral + pidKd * derivativeLeft;
+  float pidRight =
+      pidKp * errorRight + pidKi * errorRightIntegral + pidKd * derivativeRight;
 
   // Добавляем feedforward для улучшения динамики управления
   float outputLeft = pidLeft + pidKff * targetLeftWheelSpeed;
   float outputRight = pidRight + pidKff * targetRightWheelSpeed;
 
   // --- Компенсация прямолинейного движения ---
-  if (goingStraight && fabs(targetLeftWheelSpeed) > 1.0 && fabs(targetRightWheelSpeed) > 1.0) {
-    // Вычисляем накопленное смещение от базового значения, зафиксированного при старте прямолинейного движения
-    long leftTicks  = left_encoder_value - leftBase;
+  if (goingStraight && fabs(targetLeftWheelSpeed) > 1.0 &&
+      fabs(targetRightWheelSpeed) > 1.0) {
+    // Вычисляем накопленное смещение от базового значения, зафиксированного при
+    // старте прямолинейного движения
+    long leftTicks = left_encoder_value - leftBase;
     long rightTicks = right_encoder_value - rightBase;
-    long diff = leftTicks - rightTicks;  // если diff > 0, левое колесо продвинулось дальше
+    long diff = leftTicks -
+                rightTicks;  // если diff > 0, левое колесо продвинулось дальше
     float KencStraight = 3.0f;  // Подберите опытным путём
     float corr = KencStraight * (float)diff;
     // Применяем корректировку: по 50% для каждого колеса
-    outputLeft  -= corr * 0.5f;
+    outputLeft -= corr * 0.5f;
     outputRight += corr * 0.5f;
   }
   // --- Конец компенсации ---
@@ -263,6 +286,8 @@ void computeWheelsPID() {
 }
 
 void processCommand(String command) {
+  distanceOverMovement = 0.0, prevXPos = xPos, prevYPos = yPos, prevTheta = theta;
+  
   command.trim();
   if (command.startsWith("SET_PWM")) {
     int leftA_PWM = 0, leftB_PWM = 0, rightA_PWM = 0, rightB_PWM = 0;
@@ -309,37 +334,57 @@ void processCommand(String command) {
     } else {
       Serial.println("ERROR: Invalid robot velocity command");
     }
-  } 
-  else if (command.startsWith("FRONT")) {
+  } else if (command.startsWith("FRONT")) {
+    if (parseMotionParameter(command, &commandDistance)) {
+      Serial.println("OK: <<FRONT>> command is running!");
+    } else {
+      Serial.println("ERROR: Invalid robot velocity command");
+    }
     float linVel = 20.0, angVel = 0.0;
     setRobotVelocity(linVel, angVel);
-  } 
-  else if (command.startsWith("BACK")) {
+  } else if (command.startsWith("BACK")) {
+    if (parseMotionParameter(command, &commandDistance)) {
+      Serial.println("OK: <<BACK>> command is running!");
+    } else {
+      Serial.println("ERROR: Invalid robot velocity command");
+    }
     float linVel = -20.0, angVel = 0.0;
     setRobotVelocity(linVel, angVel);
-  } 
-  else if (command.startsWith("ROTATE_LEFT")) {
+  } else if (command.startsWith("ROTATE_LEFT")) {
+    if (parseMotionParameter(command, &commandDistance)) {
+      Serial.println("OK: <<ROTATE_LEFT>> command is running!");
+    } else {
+      Serial.println("ERROR: Invalid robot velocity command");
+    }
     float linVel = 0.0, angVel = 1.0;
     setRobotVelocity(linVel, angVel);
-  } 
-  else if (command.startsWith("ROTATE_RIGHT")) {
+  } else if (command.startsWith("ROTATE_RIGHT")) {
+    if (parseMotionParameter(command, &commandDistance)) {
+      Serial.println("OK: <<ROTATE_RIGHT>> command is running!");
+    } else {
+      Serial.println("ERROR: Invalid robot velocity command");
+    }
     float linVel = 0.0, angVel = -1.0;
     setRobotVelocity(linVel, angVel);
+  } 
+  else if (command.startsWith("STOP")) {
+    setMotorsPWM(0, 0, 0, 0);
   } else {
     Serial.println("ERROR: Unknown command");
   }
 }
 
 // Парсинг команд UART
-bool parseSetCoeff(const String& command, float* Kp, float* Ki, float* Kd, float* Kff) {
+bool parseSetCoeff(const String& command, float* Kp, float* Ki, float* Kd,
+                   float* Kff) {
   int index1 = command.indexOf(' ');
-  if(index1 == -1) return false;
+  if (index1 == -1) return false;
   int index2 = command.indexOf(' ', index1 + 1);
-  if(index2 == -1) return false;
+  if (index2 == -1) return false;
   int index3 = command.indexOf(' ', index2 + 1);
-  if(index3 == -1) return false;
+  if (index3 == -1) return false;
   int index4 = command.indexOf(' ', index3 + 1);
-  if(index4 == -1) return false;
+  if (index4 == -1) return false;
 
   *Kp = command.substring(index1 + 1, index2).toFloat();
   *Ki = command.substring(index2 + 1, index3).toFloat();
@@ -392,7 +437,8 @@ bool parseSetSpeed(const String& command, int* speedLeft, int* speedRight) {
   return true;
 }
 
-bool parseSetRobotVelocity(const String& command, float* linearVelocity, float* angularVelocity) {
+bool parseSetRobotVelocity(const String& command, float* linearVelocity,
+                           float* angularVelocity) {
   int index1 = command.indexOf(' ');
   if (index1 == -1) return false;
   int index2 = command.indexOf(' ', index1 + 1);
@@ -402,9 +448,11 @@ bool parseSetRobotVelocity(const String& command, float* linearVelocity, float* 
   return true;
 }
 
-// Функция для установки скорости робота (линейной и угловой) linearVelocity в мм/с, angularVelocity в рад/с
+// Функция для установки скорости робота (линейной и угловой) linearVelocity в
+// мм/с, angularVelocity в рад/с
 void setRobotVelocity(float linearVelocity, float angularVelocity) {
-  // Если оба параметра (линейная и угловая скорости) близки к нулю – остановка робота
+  // Если оба параметра (линейная и угловая скорости) близки к нулю – остановка
+  // робота
   if (fabs(linearVelocity) < 10 && fabs(angularVelocity) < 0.1) {
     targetLeftWheelSpeed = 0;
     targetRightWheelSpeed = 0;
@@ -414,17 +462,20 @@ void setRobotVelocity(float linearVelocity, float angularVelocity) {
     goingStraight = false;
     return;
   }
-  
+
   // Если угловая скорость почти нулевая, считаем, что едем прямо
   if (fabs(angularVelocity) < 0.0001f) {
     goingStraight = true;
-    leftBase = left_encoder_value;    // фиксируем текущее значение для левого энкодера
-    rightBase = right_encoder_value;  // фиксируем текущее значение для правого энкодера
+    leftBase =
+        left_encoder_value;  // фиксируем текущее значение для левого энкодера
+    rightBase =
+        right_encoder_value;  // фиксируем текущее значение для правого энкодера
   } else {
     goingStraight = false;
   }
-  
-  // Вычисляем целевые скорости для левого и правого колёс по обратной кинематике
+
+  // Вычисляем целевые скорости для левого и правого колёс по обратной
+  // кинематике
   targetLeftWheelSpeed = linearVelocity - (angularVelocity * WHEEL_BASE / 2.0);
   targetRightWheelSpeed = linearVelocity + (angularVelocity * WHEEL_BASE / 2.0);
 }
@@ -453,13 +504,16 @@ void updateOdometry() {
   theta += deltaTheta;
   xPos += deltaS * cos(theta);
   yPos += deltaS * sin(theta);
+
+  // if (vlSpeedFiltered == 0 && vrSpeedFiltered == 0):
+  //   distanceOverMovement = 0.0;
 }
 
 void computeSpeed() {
   uint32_t now = millis();
 
-  float dt = (now - lastSpeedTime) / 1000.0f; // dt в секундах
-  if (dt <= 0) return; // Защита от деления на 0
+  float dt = (now - lastSpeedTime) / 1000.0f;  // dt в секундах
+  if (dt <= 0) return;                         // Защита от деления на 0
 
   long deltaLeft = left_encoder_value - last_speed_left_encoder;
   float wlSpeed = ((float)deltaLeft / ENCODER_RESOLUTION) * 360.0f / dt;
@@ -467,12 +521,11 @@ void computeSpeed() {
   vlSpeedFiltered = ALPHA * vlSpeed + (1.0f - ALPHA) * vlSpeedFiltered;
   last_speed_left_encoder = left_encoder_value;
 
-    // Serial.printf("Left: ΔEnc=%ld, dt=%.6f, Speed=%.2f mm/s\n", deltaLeft,
-    // dtL, vlSpeedFiltered);
+  // Serial.printf("Left: ΔEnc=%ld, dt=%.6f, Speed=%.2f mm/s\n", deltaLeft,
+  // dtL, vlSpeedFiltered);
   // } else if (dtL > 0.005 && left_encoder_value == last_speed_left_encoder) {
   //   vlSpeedFiltered = 0;
   // }
-
 
   long deltaRight = right_encoder_value - last_speed_right_encoder;
   float wrSpeed = ((float)deltaRight / ENCODER_RESOLUTION) * 360.0f / dt;
@@ -481,15 +534,16 @@ void computeSpeed() {
   last_speed_right_encoder = right_encoder_value;
   lastSpeedTime = now;
 
-    // Serial.printf("Right: ΔEnc=%ld, dt=%.6f, Speed=%.2f mm/s\n", deltaRight,
-    // dtR, vrSpeedFiltered);
+  // Serial.printf("Right: ΔEnc=%ld, dt=%.6f, Speed=%.2f mm/s\n", deltaRight,
+  // dtR, vrSpeedFiltered);
 
   // else if (dtR > 0.005 && right_encoder_value == last_speed_right_encoder) {
   //   vrSpeedFiltered = 0;
   // }
 }
 
-// Функция сброса PID-переменных (интегральная и дифференциальная составляющие, а также фильтрованные скорости)
+// Функция сброса PID-переменных (интегральная и дифференциальная составляющие,
+// а также фильтрованные скорости)
 void resetPID() {
   errorLeftIntegral = 0;
   errorRightIntegral = 0;
@@ -498,4 +552,17 @@ void resetPID() {
   vlSpeedFiltered = 0;
   vrSpeedFiltered = 0;
   lastPIDTime = millis();
+}
+
+void computeDistance() {
+  distanceOverMovement+=((xPos-prevXPos)**2+(yPos-prevYPos)**2)**(1/2)
+
+  prevXPos = xPos, prevYPos = yPos, prevTheta = theta;
+}
+
+bool parseMotionParameter(const String& command, float* distance) {
+  int index1 = command.indexOf(' ');
+  if (index1 == -1) return false;
+  *distance = command.substring(index1 + 1).toFloat();
+  return true;
 }
