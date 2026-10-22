@@ -1,3 +1,10 @@
+# llama-server \
+#   -m ~/llm/global_models/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf \
+#   --mmproj ~/llm/global_models/Qwen3-VL-8B-Instruct-GGUF/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf \
+#   -ngl 99 \
+#   -np 1 \
+#   --load-mode none \
+#   --image-min-tokens 1024
 from openai import OpenAI
 import base64
 import rclpy
@@ -9,6 +16,8 @@ from sensor_msgs.msg import Image, CompressedImage
 import cv2
 import numpy as np
 import cv_bridge
+import threading
+import time
 
 _bridge = cv_bridge.CvBridge()
 
@@ -16,8 +25,8 @@ class VlmNode(Node):
     def __init__(self) -> None:
         super().__init__('laya_node')
 
-        self.declare_parameter('use_compressed', False)      # True если подписка на CompressedImage
-        self.declare_parameter('image_topic', '/camera/image_raw')
+        self.declare_parameter('use_compressed', True)      # True если подписка на CompressedImage
+        self.declare_parameter('image_topic', '/camera/image_raw/compressed')
         self.declare_parameter('cmd_vel_topic', '/cmd_vel_safety')
         
         p = self.get_parameter
@@ -25,6 +34,15 @@ class VlmNode(Node):
         self.image_topic     = p('image_topic').value
         self.cmd_vel_topic   = p('cmd_vel_topic').value
 
+        self.lock = threading.Lock()
+        self._last_img = None
+
+        self.file_path = "/home/delchik/robot_pc/config/system_promt.txt"
+        with open(self.file_path, "r", encoding="utf-8") as file:
+            self.system_prompt = file.read().strip()
+
+        self.get_logger().info(f"Loading vlm model...")
+        self.client = OpenAI(base_url="http://localhost:9931/v1", api_key="required-but-ignored")
 
         if self.use_compressed:
             self.sub = self.create_subscription(CompressedImage, self.image_topic,
@@ -37,57 +55,90 @@ class VlmNode(Node):
 
         self.pub_cmd = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         
-        self.timer = self.create_timer(1, self.on_timer)
         
-        self._last_img = None
+        # Запускаем фоновый поток-обработчик (Worker), который крутится независимо от ROS-таймеров
+        self.worker_thread = threading.Thread(target=self.vlm_worker, daemon=True)
+        self.worker_thread.start()
+        
+        
 
-        self.get_logger().info(f"Loading vlm model...")
-        self.client = OpenAI(base_url="http://localhost:9931/v1", api_key="required-but-ignored")
+    def vlm_worker(self):
+        self.get_logger().info("VLM Worker thread started.")
+        
+        while rclpy.ok():
+            local_img = None
+            
+            # Безопасно забираем копию последнего кадра под блокировкой
+            with self.lock:
+                if self._last_img is not None:
+                    self.get_logger().info("Lock")
+                    local_img = self._last_img.copy()
+            
+            # Если кадра ещё нет — ждем и пропускаем итерацию
+            if local_img is None:
+                self.get_logger().info("Нет кадра")
+                time.sleep(0.1)
+                continue
 
-    def on_timer(self):
-        if self._last_img is None:
-            return
-        base64_image = self.encode_image(self._last_img)
-        # img=Im.open("photo.jpg")
-        completion = client.chat.completions.create(
-            model="qwen3-vl-8b-instruct", # llama-server ignores this and uses the loaded model anyway
-            messages=[
-                    {
-                        "role": "system",
-                        "content": "Give a simple 1-2 words answer without explanations."
-                    },
-                    {
-                    "role": "user", 
-                    "content": [
+            try:
+                # Кодируем матрицу OpenCV (numpy array) в Base64 JPEG
+                base64_image = self.encode_cv_image_to_base64(local_img)
+                self.get_logger().info("Отправляем запрос в локальный llama-server")
+                # Отправляем запрос в локальный llama-server
+                completion = self.client.chat.completions.create(
+                    model="qwen3-vl-8b-instruct",
+                    messages=[
                         {
-                            "type": "image_url",
-                            # Fix: Wrap the data URI string inside a dictionary with the 'url' key
-                            "image_url": {
-                                "url": f"data:image/jpeg;base64,{base64_image}"
-                            }
+                            "role": "system",
+                            "content": self.system_prompt
                         },
                         {
-                            "type": "text", 
-                            "text": "What is this?"
-                        },
+                            "role": "user", 
+                            "content": [
+                                {
+                                    "type": "image_url",
+                                    "image_url": {
+                                        "url": f"data:image/jpeg;base64,{base64_image}"
+                                    }
+                                },
+                                {
+                                    "type": "text", 
+                                    "text": "Make a 360-degree turn"
+                                },
+                            ]
+                        }
                     ]
-                }]
-        )
-        print(completion.choices[0].message.content)
+                )
+                print(f"Ответ VLM: {completion.choices[0].message.content}")
+                
+            except Exception as e:
+                self.get_logger().error(f"Ошибка в vlm_worker: {e}")
+            
+            # Небольшая пауза, чтобы не спамить запросами (настройте под свои задачи)
+            time.sleep(0.5)
 
-    # ---- входные изображения ----
+    # ---- Входные изображения (с потокобезопасной записью) ----
     def on_image_compressed(self, msg: CompressedImage):
         buff = np.frombuffer(msg.data, dtype=np.uint8)
         frame = cv2.imdecode(buff, cv2.IMREAD_COLOR)
         if frame is not None:
-            self._last_img = frame
+            with self.lock:
+                self._last_img = frame
 
     def on_image_raw(self, msg: Image):
-        self._last_img = _bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+        self.get_logger().info("Получен сырой кадр!", throttle_duration_sec=2.0)
+        try:
+            cv_img = _bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+            with self.lock:
+                self._last_img = cv_img
+        except Exception as e:
+            self.get_logger().error(f"Ошибка CvBridge: {e}")
 
-    def encode_image(self, image_path):
-        with open(image_path, "rb") as image_file:
-            return base64.b64encode(image_file.read()).decode("utf-8")
+    def encode_cv_image_to_base64(self, cv_img):
+        self.get_logger().info("Получен сжатый кадр!", throttle_duration_sec=2.0)
+        """Исправлено: кодирует матрицу изображения OpenCV напрямую в формат Base64."""
+        _, buffer = cv2.imencode('.jpg', cv_img)
+        return base64.b64encode(buffer).decode('utf-8')
 
 def main(args=None):
     rclpy.init()
