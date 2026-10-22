@@ -10,14 +10,16 @@ import base64
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist
-from PIL import Image as Im
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, CompressedImage
+from std_msgs.msg import String
 import cv2
 import numpy as np
 import cv_bridge
 import threading
 import time
+from functions.json_parse import extractJSON
+import json
 
 _bridge = cv_bridge.CvBridge()
 
@@ -36,6 +38,8 @@ class VlmNode(Node):
 
         self.lock = threading.Lock()
         self._last_img = None
+        self.commands_topic = 'control_commands'
+        self.answers_history = []
 
         self.file_path = "/home/delchik/robot_pc/config/system_promt.txt"
         with open(self.file_path, "r", encoding="utf-8") as file:
@@ -54,7 +58,7 @@ class VlmNode(Node):
             self.get_logger().info(f"Subscribing (raw): {self.image_topic}")
 
         self.pub_cmd = self.create_publisher(Twist, self.cmd_vel_topic, 10)
-        
+        self.pub_commands = self.create_publisher(String, self.commands_topic, 10)
         
         # Запускаем фоновый поток-обработчик (Worker), который крутится независимо от ROS-таймеров
         self.worker_thread = threading.Thread(target=self.vlm_worker, daemon=True)
@@ -79,7 +83,7 @@ class VlmNode(Node):
                 self.get_logger().info("Нет кадра")
                 time.sleep(0.1)
                 continue
-
+            self.prompt = self.system_prompt + ''.join(self.answers_history)
             try:
                 # Кодируем матрицу OpenCV (numpy array) в Base64 JPEG
                 base64_image = self.encode_cv_image_to_base64(local_img)
@@ -90,7 +94,7 @@ class VlmNode(Node):
                     messages=[
                         {
                             "role": "system",
-                            "content": self.system_prompt
+                            "content": self.prompt
                         },
                         {
                             "role": "user", 
@@ -109,13 +113,23 @@ class VlmNode(Node):
                         }
                     ]
                 )
-                print(f"Ответ VLM: {completion.choices[0].message.content}")
+                self.response = completion.choices[0].message.content
+                print(self.response)
                 
             except Exception as e:
                 self.get_logger().error(f"Ошибка в vlm_worker: {e}")
-            
+
+            self.answers_history.append(self.response)
             # Небольшая пауза, чтобы не спамить запросами (настройте под свои задачи)
             time.sleep(0.5)
+            try:
+                extracted = extractJSON(self.response)
+                action_obj = json.loads(extracted)
+            except Exception as e:
+                self.get_logger().error("Failed to extract/parse JSON from response")
+                continue
+            self.json_answer = json.loads(completion.choices[0].message.content.strip("'''json"))
+            self.pub_commands.pub(self.json_answer['command']+' '+self.json_answer['parameters'])
 
     # ---- Входные изображения (с потокобезопасной записью) ----
     def on_image_compressed(self, msg: CompressedImage):
