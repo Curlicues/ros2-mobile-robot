@@ -20,6 +20,7 @@ import threading
 import time
 from functions.json_parse import extractJSON
 import json
+from jsonschema import validate
 
 _bridge = cv_bridge.CvBridge()
 
@@ -40,8 +41,25 @@ class VlmNode(Node):
         self._last_img = None
         self.commands_topic = 'control_commands'
         self.answers_history = []
+        self.responseSchema = {
+            "type": "object",
+            "properties": {
+                "goal": { "type": "string" },
+                "scene_description": { "type": "string" },
+                "reasoning": { "type": "string" },
+                "action": {
+                    "type": "object",
+                    "properties": {
+                        "command": { "type": "string" },
+                        "parameters": { "type": "number" },
+                    },
+                    "required": ["command", "parameters"],
+                }
+            },
+            "required": ["goal", "scene_description", "reasoning", "action"],
+        }
 
-        self.file_path = "/home/delchik/robot_pc/config/system_promt.txt"
+        self.file_path = "/home/delchik/robot_pc/config/system_prompt.txt"
         with open(self.file_path, "r", encoding="utf-8") as file:
             self.system_prompt = file.read().strip()
 
@@ -63,6 +81,7 @@ class VlmNode(Node):
         # Запускаем фоновый поток-обработчик (Worker), который крутится независимо от ROS-таймеров
         self.worker_thread = threading.Thread(target=self.vlm_worker, daemon=True)
         self.worker_thread.start()
+
         
         
 
@@ -83,7 +102,9 @@ class VlmNode(Node):
                 self.get_logger().info("Нет кадра")
                 time.sleep(0.1)
                 continue
-            self.prompt = self.system_prompt + ''.join(self.answers_history)
+            self.prompt = self.system_prompt + '\n\n---\n\n### **Output History**\n\n' + '\n'.join(self.answers_history)
+            print("PROMPT:")
+            print(self.prompt)
             try:
                 # Кодируем матрицу OpenCV (numpy array) в Base64 JPEG
                 base64_image = self.encode_cv_image_to_base64(local_img)
@@ -114,12 +135,12 @@ class VlmNode(Node):
                     ]
                 )
                 self.response = completion.choices[0].message.content
+                print("ANSWER:")
                 print(self.response)
                 
             except Exception as e:
                 self.get_logger().error(f"Ошибка в vlm_worker: {e}")
 
-            self.answers_history.append(self.response)
             # Небольшая пауза, чтобы не спамить запросами (настройте под свои задачи)
             time.sleep(0.5)
             try:
@@ -128,8 +149,21 @@ class VlmNode(Node):
             except Exception as e:
                 self.get_logger().error("Failed to extract/parse JSON from response")
                 continue
-            self.json_answer = json.loads(completion.choices[0].message.content.strip("'''json"))
-            self.pub_commands.pub(self.json_answer['command']+' '+self.json_answer['parameters'])
+
+            # Validate against schema
+            try:
+                validate(action_obj, self.responseSchema)
+            except Exception as e:
+                self.get_logger().error("Schema validation failed")
+                continue
+            
+            self.answers_history.append(extracted)
+            # self.json_answer = json.loads(completion.choices[0].message.content.strip("'''json"))
+            #print("JSON:\n",extracted)
+            msg_text = action_obj['action']['command']+' '+str(action_obj['action']['parameters'])
+            ros_msg = String()
+            ros_msg.data = msg_text
+            self.pub_commands.publish(ros_msg)
 
     # ---- Входные изображения (с потокобезопасной записью) ----
     def on_image_compressed(self, msg: CompressedImage):
