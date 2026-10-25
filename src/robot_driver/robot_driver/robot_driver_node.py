@@ -7,6 +7,8 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import TransformStamped
 from geometry_msgs.msg import Pose2D
+from std_msgs.msg import Float32
+from std_msgs.msg import String
 
 import tf2_ros
 import serial
@@ -32,8 +34,16 @@ class RobotDriverNode(Node):
             10
         )
 
+        self.command_sub = self.create_subscription(
+            String,
+            '/control_commands',
+            self.command_callback,
+            10
+        )
+
         # 2. Паблишер одометрии
         self.odom_pub = self.create_publisher(Odometry, 'odom', 10)
+        self.speed_pub = self.create_publisher(Float32, 'speed', 10)
 
         # 3. TF Broadcaster
         self.tf_broadcaster = tf2_ros.TransformBroadcaster(self)
@@ -45,6 +55,8 @@ class RobotDriverNode(Node):
 
         # 5. Регулярка для парсинга строк вида: "POS X=120.00 Y=150.00 Th=0.45"
         self.pos_pattern = re.compile(r'POS X=([\-\d\.]+) Y=([\-\d\.]+) Th=([\-\d\.]+)')
+
+        self.speed_pattern = re.compile(r'SPD L=([\-\d\.]+) mm/s R=([\-\d\.]+) mm/s')
 
         # 6. Периодический таймер для чтения данных из Serial
         self.timer_period = 0.05  # 20 Гц
@@ -69,6 +81,14 @@ class RobotDriverNode(Node):
         x = msg.x * 1000
         y = msg.y * 1000
         command = f"SET_POSE {x:.2f} {y:.2f} {msg.theta:.2f}\n"
+        try:
+            self.ser.write(command.encode())
+            self.get_logger().info(f"Sent command: {command.strip()}")
+        except serial.SerialException as e:
+            self.get_logger().error(f"Failed to write to serial: {e}")
+
+    def command_callback(self, msg: String):
+        command = msg.data
         try:
             self.ser.write(command.encode())
             self.get_logger().info(f"Sent command: {command.strip()}")
@@ -135,11 +155,23 @@ class RobotDriverNode(Node):
                 self.tf_broadcaster.sendTransform(t)
 
                 # Для наглядности выведем в лог
-                self.get_logger().info(f"ODOM: X={x:.3f} Y={y:.3f} Th={th:.3f}")
+                # self.get_logger().info(f"ODOM: X={x:.3f} Y={y:.3f} Th={th:.3f}")
             else:
                 # Можно выводить предупреждение, но чтобы не заспамить лог, сделаем debug
                 self.get_logger().debug(f"Unknown line: {line}")
+            
+            match = self.speed_pattern.search(line)
+            if match:
+                vL_mm = float(match.group(1)) 
+                vR_mm = float(match.group(2))
+                ros_msg = Float32()
+                ros_msg.data = vL_mm+vR_mm
+                self.speed_pub.publish(ros_msg)
+                # self.get_logger().info(f"SPEED: L={vL_mm:.3f} R={vR_mm:.3f}") 
+            else:
+                self.get_logger().debug(f"Unknown line: {line}") 
 
+            print(line)
         except serial.SerialException as e:
             self.get_logger().error(f"Failed to read from serial: {e}")
 
