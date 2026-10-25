@@ -13,6 +13,7 @@ from geometry_msgs.msg import Twist
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, CompressedImage
 from std_msgs.msg import String
+from std_msgs.msg import Float32
 import cv2
 import numpy as np
 import cv_bridge
@@ -40,7 +41,6 @@ class VlmNode(Node):
         self.lock = threading.Lock()
         self._last_img = None
         self.commands_topic = 'control_commands'
-        self.answers_history = []
         self.responseSchema = {
             "type": "object",
             "properties": {
@@ -62,6 +62,11 @@ class VlmNode(Node):
         self.file_path = "/home/delchik/robot_pc/config/system_prompt.txt"
         with open(self.file_path, "r", encoding="utf-8") as file:
             self.system_prompt = file.read().strip()
+        self.messages = [
+            {"role": "system", "content": self.system_prompt}
+        ]
+        self.max_history_turns = 3
+        self.speed=1
 
         self.get_logger().info(f"Loading vlm model...")
         self.client = OpenAI(base_url="http://localhost:9931/v1", api_key="required-but-ignored")
@@ -77,93 +82,96 @@ class VlmNode(Node):
 
         self.pub_cmd = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         self.pub_commands = self.create_publisher(String, self.commands_topic, 10)
+        self.speed_sub = self.create_subscription(Float32, '/speed', self.speed_callback, 10)
         
         # Запускаем фоновый поток-обработчик (Worker), который крутится независимо от ROS-таймеров
         self.worker_thread = threading.Thread(target=self.vlm_worker, daemon=True)
         self.worker_thread.start()
 
-        
-        
-
     def vlm_worker(self):
         self.get_logger().info("VLM Worker thread started.")
         
         while rclpy.ok():
-            local_img = None
-            
-            # Безопасно забираем копию последнего кадра под блокировкой
-            with self.lock:
-                if self._last_img is not None:
-                    self.get_logger().info("Lock")
-                    local_img = self._last_img.copy()
-            
-            # Если кадра ещё нет — ждем и пропускаем итерацию
-            if local_img is None:
-                self.get_logger().info("Нет кадра")
-                time.sleep(0.1)
-                continue
-            self.prompt = self.system_prompt + '\n\n---\n\n### **Output History**\n\n' + '\n'.join(self.answers_history)
-            print("PROMPT:")
-            print(self.prompt)
-            try:
-                # Кодируем матрицу OpenCV (numpy array) в Base64 JPEG
-                base64_image = self.encode_cv_image_to_base64(local_img)
-                self.get_logger().info("Отправляем запрос в локальный llama-server")
-                # Отправляем запрос в локальный llama-server
-                completion = self.client.chat.completions.create(
-                    model="qwen3-vl-8b-instruct",
-                    messages=[
+            if (self.speed == 0):
+                local_img = None
+                
+                # Безопасно забираем копию последнего кадра под блокировкой
+                with self.lock:
+                    if self._last_img is not None:
+                        self.get_logger().info("Lock")
+                        local_img = self._last_img.copy()
+                
+                # Если кадра ещё нет — ждем и пропускаем итерацию
+                if local_img is None:
+                    self.get_logger().info("Нет кадра")
+                    time.sleep(0.1)
+                    continue
+                try:
+                    # Кодируем матрицу OpenCV (numpy array) в Base64 JPEG
+                    base64_image = self.encode_cv_image_to_base64(local_img)
+                    user_content = [
                         {
-                            "role": "system",
-                            "content": self.prompt
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{base64_image}"
+                            }
                         },
                         {
-                            "role": "user", 
-                            "content": [
-                                {
-                                    "type": "image_url",
-                                    "image_url": {
-                                        "url": f"data:image/jpeg;base64,{base64_image}"
-                                    }
-                                },
-                                {
-                                    "type": "text", 
-                                    "text": "Make a 360-degree turn"
-                                },
-                            ]
+                            "type": "text", 
+                            "text": "Make a 360-degree turn"
                         }
                     ]
-                )
-                self.response = completion.choices[0].message.content
-                print("ANSWER:")
-                print(self.response)
-                
-            except Exception as e:
-                self.get_logger().error(f"Ошибка в vlm_worker: {e}")
+                    self.messages.append({"role": "user", "content": user_content})
+                    print(self.messages)
+                    self.get_logger().info("Отправляем запрос в локальный llama-server")
+                    # Отправляем запрос в локальный llama-server
+                    completion = self.client.chat.completions.create(
+                        model="qwen3-vl-8b-instruct",
+                        messages=self.messages,
+                        # temperature=0.1,  # Для робототехники лучше ставить низкую температуру
+                        # max_tokens=300
+                    )
+                    self.response = completion.choices[0].message.content
+                    print("ANSWER:")
+                    print(self.response)
+                    
+                except Exception as e:
+                    self.get_logger().error(f"Ошибка в vlm_worker: {e}")
+                    # Если произошла ошибка запроса, откатываем последнее сообщение пользователя,
+                    # чтобы структура диалога (user -> assistant) не нарушилась
+                    if len(self.messages) > 1 and self.messages[-1]["role"] == "user":
+                        self.messages.pop()
 
-            # Небольшая пауза, чтобы не спамить запросами (настройте под свои задачи)
-            time.sleep(0.5)
-            try:
-                extracted = extractJSON(self.response)
-                action_obj = json.loads(extracted)
-            except Exception as e:
-                self.get_logger().error("Failed to extract/parse JSON from response")
-                continue
+                # Небольшая пауза, чтобы не спамить запросами (настройте под свои задачи)
+                time.sleep(0.5)
+                try:
+                    extracted = extractJSON(self.response)
+                    action_obj = json.loads(extracted)
+                except Exception as e:
+                    self.get_logger().error("Failed to extract/parse JSON from response")
+                    continue
 
-            # Validate against schema
-            try:
-                validate(action_obj, self.responseSchema)
-            except Exception as e:
-                self.get_logger().error("Schema validation failed")
-                continue
-            
-            self.answers_history.append(extracted)
-            # self.json_answer = json.loads(completion.choices[0].message.content.strip("'''json"))
-            #print("JSON:\n",extracted)
-            msg_text = action_obj['action']['command']+' '+str(action_obj['action']['parameters'])
-            ros_msg = String()
-            ros_msg.data = msg_text
-            self.pub_commands.publish(ros_msg)
+                # Validate against schema
+                try:
+                    validate(action_obj, self.responseSchema)
+                except Exception as e:
+                    self.get_logger().error("Schema validation failed")
+                    continue
+
+                self.messages.append({"role": "assistant", "content": extracted})
+
+                max_allowed_length = 1 + (self.max_history_turns * 2)
+                while len(self.messages) > max_allowed_length:
+                    # Удаляем самую старую пару (индексы 1 и 2), сохраняя system prompt на индексе 0
+                    self.messages.pop(1)
+                    self.messages.pop(1)
+
+                # self.json_answer = json.loads(completion.choices[0].message.content.strip("'''json"))
+                #print("JSON:\n",extracted)
+                msg_text = action_obj['action']['command']+' '+str(action_obj['action']['parameters'])
+                ros_msg = String()
+                ros_msg.data = msg_text
+                self.pub_commands.publish(ros_msg)
 
     # ---- Входные изображения (с потокобезопасной записью) ----
     def on_image_compressed(self, msg: CompressedImage):
@@ -187,6 +195,9 @@ class VlmNode(Node):
         """Исправлено: кодирует матрицу изображения OpenCV напрямую в формат Base64."""
         _, buffer = cv2.imencode('.jpg', cv_img)
         return base64.b64encode(buffer).decode('utf-8')
+    
+    def speed_callback(self, msg: Float32):
+        self.speed = msg.data
 
 def main(args=None):
     rclpy.init()
