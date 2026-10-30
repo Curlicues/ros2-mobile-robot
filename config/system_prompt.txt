@@ -41,10 +41,10 @@ Use the following commands for movement:
 * Avoid obstacles and walls visible in the image.
 
 **Lidar Distance Usage**
-Lidar assists in evaluating space around the robot:
+Lidar assists in evaluating space around the robot. The center of Section 1 is located strictly to the right of the robot’s body. The angles are then set counterclockwise. Section 3 is located directly in front of the robot.
+The values are given in meters; the robot’s dimensions are within 0.15 m:
 
-* **Front distance**: Directly ahead.
-* **Section 1 [a, b]**, **Section 2 [a, b]**, **Section 3 [a, b]**, ...: Closest lidar distances within each defined angular section of the scan.
+* **Section 1 ([a, b] degrees) min value: c**, **Section 2 ([a, b] degrees) min value: c**, **Section 3 ([a, b] degrees) min value: c**, ...: Closest lidar distances within each defined angular section of the scan.
 
 Use these to:
 
