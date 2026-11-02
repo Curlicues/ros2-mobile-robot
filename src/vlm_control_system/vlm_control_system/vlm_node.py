@@ -32,15 +32,17 @@ class VlmNode(Node):
 
         self.declare_parameter('use_compressed', True)      # True если подписка на CompressedImage
         self.declare_parameter('image_topic', '/camera/image_raw/compressed')
-        self.declare_parameter('goal', 'Leave the room and go over to the Flux canister.')
+        self.declare_parameter('goal', 'Leave the room through the doorway and go over to the Flux can.')
         
         p = self.get_parameter
         self.use_compressed  = bool(p('use_compressed').value)
         self.image_topic     = p('image_topic').value
         self.goal = p('goal').value
+        self.directions = ['RIGHT', 'FRONT_RIGHT', 'FRONT', 'FRONT_LEFT', 'LEFT', 'BACK_LEFT', 'BACK', 'BACK_RIGHT']
 
         self.lock = threading.Lock()
         self._last_img = None
+        self.caution = None
         self.lidar_sectors = []
         self.commands_topic = 'control_commands'
         self.responseSchema = {
@@ -65,7 +67,7 @@ class VlmNode(Node):
         with open(self.file_path, "r", encoding="utf-8") as file:
             self.system_prompt = file.read().strip()
         self.reset_context()
-        self.max_history_turns = 3
+        self.max_history_turns = 1
         self.speed=1
         self.sector_degre=45
 
@@ -108,18 +110,20 @@ class VlmNode(Node):
                     self.get_logger().info("Нет кадра")
                     time.sleep(0.1)
                     continue
+                self.user_prompt = []
                 try:
                     # Кодируем матрицу OpenCV (numpy array) в Base64 JPEG
                     base64_image = self.encode_cv_image_to_base64(local_img)
                     self.user_prompt.append(self.goal)
-                    self.user_prompt.append('LiDAR distances :')
-                    deg = -self.sector_degre/2
-                    for idx, sector_value in enumerate(self.lidar_sectors[:len(self.lidar_sectors)//2]): 
+                    self.user_prompt.append('Lidar Obstacle Map:')
+                    for idx, sector_value in enumerate(self.lidar_sectors): 
                         self.user_prompt.append(
-                            f" - Section {idx+1} ([{deg}, {deg+self.sector_degre}] degrees) min value: {sector_value:.2f}."
+                            f" - {self.directions[idx]}: {sector_value:.2f}m"
                         )
-                        deg+=self.sector_degre
-                    # print(self.lidar_sectors[:-4])
+                    print(self.lidar_sectors)
+                    if self.caution is not None:
+                        self.user_prompt.append(self.caution)
+                    self.caution = None
                     user_content = [
                         {
                             "type": "image_url",
@@ -167,12 +171,12 @@ class VlmNode(Node):
                     continue
 
                 self.messages.append({"role": "assistant", "content": extracted})
-
                 max_allowed_length = 1 + (self.max_history_turns * 2)
                 while len(self.messages) > max_allowed_length:
                     # Удаляем самую старую пару (индексы 1 и 2), сохраняя system prompt на индексе 0
                     self.messages.pop(1)
                     self.messages.pop(1)
+                
                 
                 #print(self.messages)
                 #print(extracted)
@@ -183,15 +187,17 @@ class VlmNode(Node):
                     file.write('\n------------------------------------------------------------\n')
 
 
-
-                msg_text = action_obj['action']['command']+' '+str(action_obj['action']['parameters'])
-                ros_msg = String()
-                ros_msg.data = msg_text
-                self.pub_commands.publish(ros_msg)
-                if (action_obj['action']['command'] == 'COMPLETE'):
-                    print('COMMAND IS COMPLETE')
-                    self.goal = input("Enter new goal:")
-                    continue
+                if (action_obj['action']['command']=='FRONT' and action_obj['action']['parameters']>=self.lidar_sectors[2]):
+                    self.caution = f"The action: {action_obj['action']['command']} with parameter {action_obj['action']['parameters']} is considered dangerous as it may lead to a collision. Please provide a different action that is safe to execute or reduce the value of the parameter."
+                else:
+                    msg_text = action_obj['action']['command']+' '+str(action_obj['action']['parameters'])
+                    ros_msg = String()
+                    ros_msg.data = msg_text
+                    self.pub_commands.publish(ros_msg)
+                    if (action_obj['action']['command'] == 'COMPLETE'):
+                        print('COMMAND IS COMPLETE')
+                        self.goal = input("Enter new goal:")
+                        continue
                 # Небольшая пауза, чтобы не спамить запросами (настройте под свои задачи)
                 time.sleep(2)
 

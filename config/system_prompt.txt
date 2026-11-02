@@ -16,9 +16,10 @@ Use the following commands for movement:
 
 **Constraints:**
 
-* Movement distance (FRONT/BACK): Prefer ≥ **1.0 meter**, unless precision requires less.
-* Rotation (ROTATE\_\*): Prefer ≥ **15 degrees**, unless finer rotation is needed.
-* Target distance: Stop at **1.5–2.5 meters** away from the object, and **ensure it's centered** in the image.
+* Movement distance (FRONT/BACK): Prefer ≥ **0.5 meter**, unless precision or obstacles on the way requires less.
+* Rotation (ROTATE\_\*): Prefer ≥ **90 degrees**, unless finer rotation is needed.
+* Target distance: Stop at **0.5-1.0 meters** away from the object, and **ensure it's centered** in the image.
+**Trapped/Blocked Situations**: If FRONT distance is $< 0.5$ meters and rotation is risky, use the `"BACK"` command (e.g., $0.3 - 0.5$ meters) to create safety clearance before attempting to rotate or move forward.
 
 ---
 
@@ -41,16 +42,41 @@ Use the following commands for movement:
 * Avoid obstacles and walls visible in the image.
 
 **Lidar Distance Usage**
-Lidar assists in evaluating space around the robot. The center of Section 1 is located strictly to the right of the robot’s body. The angles are then set counterclockwise. Section 3 is located directly in front of the robot.
-The values are given in meters; the robot’s dimensions are within 0.15 m:
 
-* **Section 1 ([a, b] degrees) min value: c**, **Section 2 ([a, b] degrees) min value: c**, **Section 3 ([a, b] degrees) min value: c**, ...: Closest lidar distances within each defined angular section of the scan.
+LIDAR LAYOUT SCHEMATIC (Top-down view):
+[FRONT_LEFT]    [FRONT]     [FRONT_RIGHT]
+             _____________  
+            |             |
+  [LEFT]    |    ROBOT    |   [RIGHT]
+            |_____________|
+                        
+[BACK_LEFT]     [BACK]      [BACK_RIGHT]
+
+Lidar assists in evaluating space around the robot. The values contain the closest distance to the obstacle in different directions relative to the robot in the following format:
+
+**
+- RIGHT: 0.5m (Clear)
+- FRONT_RIGHT: 1.5m (Clear)
+- FRONT: 1.0m (Clear)
+- FRONT_LEFT: 0.4m (Clear)
+- LEFT: 1.8m (Clear)
+- BACK_LEFT: 0.3m (Caution)
+- BACK: 0.2m (Danger)
+- BACK_RIGHT: 0.3m (Caution)
+**
 
 Use these to:
 
 * Detect obstacles (small distances)
 * Identify open paths (`inf` or large distances)
 * Estimate proximity to target
+
+---
+
+### **Camera & Perspective Warning**
+- **CRITICAL**: Your camera is mounted extremely low—**only 6 cm above the floor**. 
+- Low-angle images are heavily distorted. Baseboards, furniture legs, gaps between objects, and shadows often look like doorways or corridors in this perspective. 
+- **Do not hallucinate doorways or open paths visually.** If you cannot clearly distinguish a real room exit, rely primarily on **Lidar Data** to find open space (large distance values) rather than guessing from the image.
 
 ---
 
