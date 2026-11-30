@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-package_name = 'robot_control'
+package_name = 'high_level'
 
 setup(
     name=package_name,
@@ -14,7 +14,7 @@ setup(
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='delchik',
-    maintainer_email='delchik@todo.todo',
+    maintainer_email='hadievadel@gmail.com',
     description='TODO: Package description',
     license='TODO: License declaration',
     extras_require={
@@ -24,7 +24,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            "robot_control = robot_control.control:main" 
+            'scan_node = high_level.lidar_processing:main',
+            
         ],
     },
 )

@@ -16,7 +16,7 @@ from std_msgs.msg import Header, Float32
 
 # ros2 run usb_cam_publisher camera_node \
 #   --ros-args \
-#   -p device:=/dev/usb_cam -p width:=640 -p height:=480 -p fps:=30 \
+#   -p device:=/dev/cam -p width:=640 -p height:=480 -p fps:=30 \
 #   -p scale:=0.5 -p mono:=false \
 #   -p publish_raw:=true -p publish_compressed:=true \
 #   -p raw_every_n:=3 -p jpeg_quality:=80 -p target_fps:=30.0

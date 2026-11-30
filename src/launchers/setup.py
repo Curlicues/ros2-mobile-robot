@@ -1,6 +1,8 @@
 from setuptools import find_packages, setup
+import os
+from glob import glob
 
-package_name = 'robot_odom'
+package_name = 'launchers'
 
 setup(
     name=package_name,
@@ -10,11 +12,13 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
+        (os.path.join('share', package_name), ['package.xml']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='delchik',
-    maintainer_email='delchik@todo.todo',
+    maintainer_email='hadievadel@gmail.com',
     description='TODO: Package description',
     license='TODO: License declaration',
     extras_require={
@@ -24,7 +28,6 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'serial_to_odom= robot_odom.serial_to_odom:main',
         ],
     },
 )

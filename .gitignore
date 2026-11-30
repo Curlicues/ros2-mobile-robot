@@ -1,0 +1,39 @@
+# ROS2 / colcon
+build/
+install/
+log/
+
+# External ROS2 dependencies
+/src/ldrobot-lidar-ros2/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# IDE
+.vscode/
+.idea/
+
+# ROS2 diagnostics
+frames_*.pdf
+frames_*.gv
+.ros/
+
+# Rosbag
+rosbags/
+*.db3
+*.mcap
+
+# PlatformIO
+.pio/
+
+# Environment and credentials
+.env
+.env.*
+!.env.example

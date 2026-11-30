@@ -1,0 +1,21 @@
+# twist_mux_config.yaml
+twist_mux:
+  ros__parameters:
+    topics:
+      # 1. Джойстик (ручное управление — самый низкий приоритет)
+      joystick:
+        topic:   "cmd_vel_joy"
+        timeout: 0.5
+        priority: 10
+
+      # 2. Навигация (на будущее: Nav2 будет автоматически перехватывать управление у джойстика)
+      # navigation:
+      #   topic:   "cmd_vel_nav"
+      #   timeout: 0.5
+      #   priority: 20
+
+      # 3. Высокий уровень безопасности (Экстренный стоп)
+      safety_high_level:
+        topic:   "cmd_vel_safety"
+        timeout: 0.2              # Маленький таймаут: если узел замолчит, через 0.2с управление вернется джойстику
+        priority: 100             # Максимальный приоритет
