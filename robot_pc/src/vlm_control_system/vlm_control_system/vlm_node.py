@@ -63,7 +63,7 @@ class VlmNode(Node):
             "required": ["goal", "scene_description", "reasoning", "action"],
         }
 
-        self.file_path = "/home/delchik/robot_pc/config/system_prompt.txt"
+        self.file_path = "/home/delchik/robot_project/robot_pc/config/system_prompt.txt"
         with open(self.file_path, "r", encoding="utf-8") as file:
             self.system_prompt = file.read().strip()
         self.reset_context()

@@ -2,9 +2,8 @@
 build/
 install/
 log/
-
-# External ROS2 dependencies
-/src/ldrobot-lidar-ros2/
+.ros/
+COLCON_IGNORE.local
 
 # Python
 .venv/
@@ -16,6 +15,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# External ROS2 dependencies
+/robot_pi/src/ldrobot-lidar-ros2/
+
 # IDE
 .vscode/
 .idea/
@@ -23,7 +25,6 @@ __pycache__/
 # ROS2 diagnostics
 frames_*.pdf
 frames_*.gv
-.ros/
 
 # Rosbag
 rosbags/
@@ -37,3 +38,7 @@ rosbags/
 .env
 .env.*
 !.env.example
+
+# Local configuration
+*.local.yaml
+*.local.xml

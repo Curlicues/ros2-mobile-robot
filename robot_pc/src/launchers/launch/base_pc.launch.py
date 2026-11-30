@@ -32,7 +32,7 @@ def generate_launch_description():
             os.path.join(slam_toolbox_dir, 'launch', 'online_sync_launch.py')
         ),
         launch_arguments={
-            'slam_params_file': '/home/delchik/robot_pc/slam_param.yaml',
+            'slam_params_file': '/home/delchik/robot_project/robot_pc/slam_param.yaml',
             'use_sim_time': 'false',
         }.items(),
         condition=UnlessCondition(localization)
@@ -43,7 +43,7 @@ def generate_launch_description():
             os.path.join(slam_toolbox_dir, 'launch', 'localization_launch.py')
         ),
         launch_arguments={
-            'slam_params_file': '/home/delchik/robot_pc/slam_localization.yaml',
+            'slam_params_file': '/home/delchik/robot_project/robot_pc/slam_localization.yaml',
             'use_sim_time': 'false',
         }.items(),
         condition=IfCondition(localization)
