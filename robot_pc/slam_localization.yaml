@@ -1,0 +1,42 @@
+slam_toolbox:
+  ros__parameters:
+    # --- Режим и загрузка карты ---
+    mode: localization
+    map_file_name: "/home/delchik/robot_pc/maps/2_floor"
+    map_start_pose: [0.0, 0.0, 0.0]
+    use_sim_time: false
+    resolution: 0.02
+
+    # --- TF и сканы ---
+    scan_topic: /ldlidar_node/scan
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_link
+    transform_timeout: 0.3
+    transform_publish_period: 0.03
+    restamp_tf: true
+
+    # --- Источники движения ---
+    use_odometry: true
+    use_imu: false
+    use_scan_matching: true
+
+    # --- Критерии key-frame ---
+    minimum_travel_distance: 0.05
+    minimum_travel_heading: 0.05
+    minimum_time_interval: 0.05
+
+    # --- Лидар ---
+    max_laser_range: 12.0
+    solver_plugin: solver_plugins::CeresSolver
+
+    # Ограничиваем зону поиска при привязке к карте
+    correlation_search_space_dimension: 0.5      # искать только в радиусе 0.5 м
+    correlation_search_space_resolution: 0.01
+    correlation_search_space_smear_deviation: 0.1
+
+    # Штрафуем за резкие прыжки от одометрии
+    distance_variance_penalty: 0.5
+    angle_variance_penalty: 1.0
+
+    stack_size_to_use: 40000000
