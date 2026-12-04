@@ -138,7 +138,6 @@ class RobotDriverNode(Node):
                     t.transform.rotation.y = q[2]
                     t.transform.rotation.z = q[3]
                     self.tf_broadcaster.sendTransform(t)
-                    continue
 
                 speed_match = self.speed_pattern.search(line)
                 if speed_match:
