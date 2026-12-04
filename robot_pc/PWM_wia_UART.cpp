@@ -1,8 +1,4 @@
 #include <Arduino.h>
-// #include <LiquidCrystal_I2C.h>
-
-// #include "esp-now.h"
-// #include "lcd_display.h"
 
 #define LEFT_MOTOR_A 41   // Цифровой выход (левый мотор). Если 0 - едем вперед
 #define LEFT_MOTOR_B 42   // Цифровой выход (левый мотор). Если 0 - едем назад
@@ -18,12 +14,7 @@
 #define RIGHT_PWM 38
 #define LEFT_CHANNEL 0
 #define RIGHT_CHANNEL 1
-/**
- * Глобальные переменные для хранения текущего счёта тиков (импульсов)
- * энкодеров. Используется тип long, т.к. значения могут быть достаточно
- * большими при длительной работе. Ключевое слово volatile указывает, что данные
- * могут изменяться асинхронно (в прерываниях).
- */
+
 volatile long left_encoder_value = 0;
 volatile long right_encoder_value = 0;
 long last_left_encoder = 0;
@@ -65,9 +56,9 @@ long leftBase =
 long rightBase =
     0;  // Значение right_encoder_value в момент начала прямолинейного движения
 
-float distanceOverMovement = 0.0;
+float distanceOverMovement = 0.0, angleOverMovement = 0.0;
 float prevXPos = 0.0, prevYPos = 0.0, prevTheta = 0.0;
-float commandDistance = 0.0;
+float commandParameter = 0.0;
 
 void processCommand(String command);
 void setMotorsPWM(int leftA, int leftB, int rightA, int rightB);
@@ -80,25 +71,13 @@ bool parseSetPose(const String& command, float* x, float* y, float* th);
 bool parseSetSpeed(const String& command, int* speedLeft, int* speedRight);
 bool parseSetRobotVelocity(const String& command, float* linearVelocity,
                            float* angularVelocity);
-bool parseMotionParameter(const String& command, float* distance);
+bool parseMotionParameter(const String& command, float* parameter);
 void computeWheelsPID();
 void updateOdometry();
 void computeSpeed();
 void resetPID();
 void computeDistance();
 
-/**
- * Обработчики прерываний для энкодеров:
- * - left_interrupt() изменяет счётчик левого энкодера в зависимости от
- * состояния второго канала (LEFT_ENCODER_B).
- * - right_interrupt() аналогично обрабатывает импульсы правого энкодера,
- * используя RIGHT_ENCODER_B.
- *
- * Логика:
- *   Если на втором канале энкодера HIGH — увеличиваем счётчик, иначе
- * уменьшаем. Это классический способ определения направления вращения по
- * двум каналам энкодера.
- */
 void left_interrupt() {
   digitalRead(LEFT_ENCODER_B) ? left_encoder_value++ : left_encoder_value--;
 }
@@ -111,12 +90,6 @@ void setup() {
   delay(1000);
   Serial.println("System started");
 
-  /**
-   * Подключение функций-прерываний (interrupt service routines, ISR) к выводам
-   * энкодеров. digitalPinToInterrupt(ПИН) преобразует номер пина в номер
-   * прерывания, которое мы хотим отлавливать. Событие RISING означает вызов
-   * прерывания при переходе сигнала с LOW на HIGH.
-   */
   attachInterrupt(digitalPinToInterrupt(LEFT_ENCODER_A), left_interrupt,
                   RISING);
   attachInterrupt(digitalPinToInterrupt(RIGHT_ENCODER_A), right_interrupt,
@@ -150,33 +123,35 @@ void loop() {
     String command = Serial.readStringUntil('\n');
     processCommand(command);
   }
-
+  
   static uint32_t PIDTimer = 0;
   if (millis() - PIDTimer > 50) {
     computeSpeed();
     updateOdometry();
     computeWheelsPID();
+    computeDistance();
+
     PIDTimer = millis();
   }
-
+  
+  
   static uint32_t printTimer = 0;
-  if (millis() - printTimer > 200) {
-    if (commandDistance<=distanceOverMovement):
-      setMotorsPWM(0, 0, 0, 0);
+  if (millis() - printTimer > 50) {
+    if (commandParameter){
+      if (commandParameter<=distanceOverMovement || commandParameter<=abs(angleOverMovement)){
+        Serial.println("Motion is complete, STOP!");
+        targetLeftWheelSpeed = 0, targetRightWheelSpeed = 0, commandParameter=0;  
+      }
+    }
     Serial.printf("POS X=%.2f Y=%.2f Th=%.2f ", xPos, yPos, theta);
     Serial.printf("ENC L=%ld R=%ld ", left_encoder_value, right_encoder_value);
     Serial.printf("SPD L=%.2f mm/s R=%.2f mm/s\n", vlSpeedFiltered,
                   vrSpeedFiltered);
     Serial.printf("Target L=%.2f mm/s R=%.2f mm/s\n", targetLeftWheelSpeed,
                   targetRightWheelSpeed);
-    Serial.printf("Last Distance=%.2f m\n", distanceOverMovement);
-    computeDistance();
-
+    Serial.printf("Last distance = %.2f, angle=%.2f\n", distanceOverMovement, angleOverMovement);
+    
     printTimer = millis();
-    // if(targetLeftWheelSpeed<0.01)
-    //   targetLeftWheelSpeed = 0;
-    // if(targetRightWheelSpeed<0.01)
-    //   targetRightWheelSpeed = 0;
   }
 }
 
@@ -286,7 +261,7 @@ void computeWheelsPID() {
 }
 
 void processCommand(String command) {
-  distanceOverMovement = 0.0, prevXPos = xPos, prevYPos = yPos, prevTheta = theta;
+  distanceOverMovement = 0.0, angleOverMovement = 0.0, commandParameter = 0.0, prevXPos = xPos, prevYPos = yPos, prevTheta = theta;
   
   command.trim();
   if (command.startsWith("SET_PWM")) {
@@ -309,7 +284,7 @@ void processCommand(String command) {
       theta = th;
       Serial.println("OK: Pose set");
     }
-  } else if (command.startsWith("SET_WHEELS_SPEED")) {
+  } else if (command.startsWith("SET_SPEED")) {
     int leftSpeed = 0, rightSpeed = 0;
     if (parseSetSpeed(command, &leftSpeed, &rightSpeed)) {
       targetLeftWheelSpeed = leftSpeed, targetRightWheelSpeed = rightSpeed;
@@ -326,7 +301,7 @@ void processCommand(String command) {
     } else {
       Serial.println("ERROR: Invalid coefficients");
     }
-  } else if (command.startsWith("SET_ROBOT_VELOCITY")) {
+  } else if (command.startsWith("SET_VELOCITY")) {
     float linVel = 0.0, angVel = 0.0;
     if (parseSetRobotVelocity(command, &linVel, &angVel)) {
       setRobotVelocity(linVel, angVel);
@@ -335,40 +310,29 @@ void processCommand(String command) {
       Serial.println("ERROR: Invalid robot velocity command");
     }
   } else if (command.startsWith("FRONT")) {
-    if (parseMotionParameter(command, &commandDistance)) {
+    if (parseMotionParameter(command, &commandParameter)) {
       Serial.println("OK: <<FRONT>> command is running!");
-    } else {
-      Serial.println("ERROR: Invalid robot velocity command");
-    }
-    float linVel = 20.0, angVel = 0.0;
-    setRobotVelocity(linVel, angVel);
+    } 
+    setRobotVelocity(100.0, 0.0);
   } else if (command.startsWith("BACK")) {
-    if (parseMotionParameter(command, &commandDistance)) {
+    if (parseMotionParameter(command, &commandParameter)) {
       Serial.println("OK: <<BACK>> command is running!");
-    } else {
-      Serial.println("ERROR: Invalid robot velocity command");
-    }
-    float linVel = -20.0, angVel = 0.0;
-    setRobotVelocity(linVel, angVel);
+    } 
+    setRobotVelocity(-100.0, 0.0);
   } else if (command.startsWith("ROTATE_LEFT")) {
-    if (parseMotionParameter(command, &commandDistance)) {
+    if (parseMotionParameter(command, &commandParameter)) {
       Serial.println("OK: <<ROTATE_LEFT>> command is running!");
-    } else {
-      Serial.println("ERROR: Invalid robot velocity command");
-    }
-    float linVel = 0.0, angVel = 1.0;
-    setRobotVelocity(linVel, angVel);
+    } 
+    setRobotVelocity(0.0, 0.7);
   } else if (command.startsWith("ROTATE_RIGHT")) {
-    if (parseMotionParameter(command, &commandDistance)) {
+    if (parseMotionParameter(command, &commandParameter)) {
       Serial.println("OK: <<ROTATE_RIGHT>> command is running!");
-    } else {
-      Serial.println("ERROR: Invalid robot velocity command");
-    }
-    float linVel = 0.0, angVel = -1.0;
-    setRobotVelocity(linVel, angVel);
+    } 
+    setRobotVelocity(0.0, -0.7);
   } 
   else if (command.startsWith("STOP")) {
-    setMotorsPWM(0, 0, 0, 0);
+    Serial.println("STOP command");
+    targetLeftWheelSpeed = 0, targetRightWheelSpeed = 0;
   } else {
     Serial.println("ERROR: Unknown command");
   }
@@ -505,8 +469,6 @@ void updateOdometry() {
   xPos += deltaS * cos(theta);
   yPos += deltaS * sin(theta);
 
-  // if (vlSpeedFiltered == 0 && vrSpeedFiltered == 0):
-  //   distanceOverMovement = 0.0;
 }
 
 void computeSpeed() {
@@ -521,25 +483,12 @@ void computeSpeed() {
   vlSpeedFiltered = ALPHA * vlSpeed + (1.0f - ALPHA) * vlSpeedFiltered;
   last_speed_left_encoder = left_encoder_value;
 
-  // Serial.printf("Left: ΔEnc=%ld, dt=%.6f, Speed=%.2f mm/s\n", deltaLeft,
-  // dtL, vlSpeedFiltered);
-  // } else if (dtL > 0.005 && left_encoder_value == last_speed_left_encoder) {
-  //   vlSpeedFiltered = 0;
-  // }
-
   long deltaRight = right_encoder_value - last_speed_right_encoder;
   float wrSpeed = ((float)deltaRight / ENCODER_RESOLUTION) * 360.0f / dt;
   float vrSpeed = (wrSpeed / 360.0f) * (PI * WHEEL_DIAMETER);
   vrSpeedFiltered = ALPHA * vrSpeed + (1.0f - ALPHA) * vrSpeedFiltered;
   last_speed_right_encoder = right_encoder_value;
   lastSpeedTime = now;
-
-  // Serial.printf("Right: ΔEnc=%ld, dt=%.6f, Speed=%.2f mm/s\n", deltaRight,
-  // dtR, vrSpeedFiltered);
-
-  // else if (dtR > 0.005 && right_encoder_value == last_speed_right_encoder) {
-  //   vrSpeedFiltered = 0;
-  // }
 }
 
 // Функция сброса PID-переменных (интегральная и дифференциальная составляющие,
@@ -555,14 +504,17 @@ void resetPID() {
 }
 
 void computeDistance() {
-  distanceOverMovement+=((xPos-prevXPos)**2+(yPos-prevYPos)**2)**(1/2)
+  float dx = (xPos - prevXPos)/1000;
+  float dy = (yPos - prevYPos)/1000;
+  distanceOverMovement += sqrt(dx * dx + dy * dy);
+  angleOverMovement += (theta - prevTheta)*360/TWO_PI;
 
   prevXPos = xPos, prevYPos = yPos, prevTheta = theta;
 }
 
-bool parseMotionParameter(const String& command, float* distance) {
+bool parseMotionParameter(const String& command, float* parameter) {
   int index1 = command.indexOf(' ');
   if (index1 == -1) return false;
-  *distance = command.substring(index1 + 1).toFloat();
+  *parameter = command.substring(index1 + 1).toFloat();
   return true;
 }
