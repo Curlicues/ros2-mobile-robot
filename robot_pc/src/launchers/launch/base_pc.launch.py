@@ -9,7 +9,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
 from ament_index_python.packages import get_package_share_directory
-from launch.substitutions import AndSubstitution, IfElseSubstitution, LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import AndSubstitution, LaunchConfiguration, PathJoinSubstitution
 from launch.conditions import IfCondition, UnlessCondition
 
 
@@ -57,11 +57,6 @@ def generate_launch_description():
     )
 
     nav_params = os.path.join(config, 'nav_param.yaml')
-    room_params = RewrittenYaml(
-        source_file=nav_params,
-        param_rewrites={'controller_server.ros__parameters.FollowPath.use_rotate_to_heading': 'true'},
-        convert_types=True,
-    )
     navigation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PathJoinSubstitution([
             FindPackageShare('nav2_bringup'), 'launch', 'navigation_launch.py'])),
@@ -100,8 +95,7 @@ def generate_launch_description():
                               description='Serialized SLAM graph path without extension'),
         DeclareLaunchArgument('room_commands', default_value='false',
                               description='Accept room commands when Nav2 is enabled'),
-        DeclareLaunchArgument('nav_params_file', default_value=IfElseSubstitution(
-            LaunchConfiguration('room_commands'), if_value=room_params, else_value=nav_params)),
+        DeclareLaunchArgument('nav_params_file', default_value=nav_params),
         DeclareLaunchArgument('rooms_file', default_value=[LaunchConfiguration('map_file'), '_rooms.yaml'],
                               description='Room catalog for the active map'),
         DeclareLaunchArgument('interpreter', default_value='phrases', choices=['phrases', 'llm']),
