@@ -5,13 +5,16 @@ from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument
 from launch.launch_description_sources import PythonLaunchDescriptionSource, AnyLaunchDescriptionSource
 from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+from nav2_common.launch import RewrittenYaml
 from ament_index_python.packages import get_package_share_directory
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch.conditions import IfCondition, UnlessCondition
 
 
 def generate_launch_description():
-    # 1. Путь к стандартному launch-файлу slam_toolbox
+    share = get_package_share_directory('launchers')
+    config = os.path.join(share, 'config')
     foxglove_arg = DeclareLaunchArgument('foxglove', default_value='false')
     stream_foxglove = LaunchConfiguration('foxglove')
 
@@ -32,7 +35,7 @@ def generate_launch_description():
             os.path.join(slam_toolbox_dir, 'launch', 'online_sync_launch.py')
         ),
         launch_arguments={
-            'slam_params_file': '/home/delchik/robot_project/robot_pc/slam_param.yaml',
+            'slam_params_file': os.path.join(config, 'slam_param.yaml'),
             'use_sim_time': 'false',
         }.items(),
         condition=UnlessCondition(localization)
@@ -43,10 +46,24 @@ def generate_launch_description():
             os.path.join(slam_toolbox_dir, 'launch', 'localization_launch.py')
         ),
         launch_arguments={
-            'slam_params_file': '/home/delchik/robot_project/robot_pc/slam_localization.yaml',
+            'slam_params_file': RewrittenYaml(
+                source_file=os.path.join(config, 'slam_localization.yaml'),
+                param_rewrites={'map_file_name': LaunchConfiguration('map_file')},
+            ),
             'use_sim_time': 'false',
         }.items(),
         condition=IfCondition(localization)
+    )
+
+    navigation = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(PathJoinSubstitution([
+            FindPackageShare('nav2_bringup'), 'launch', 'navigation_launch.py'])),
+        launch_arguments={
+            'use_sim_time': 'false',
+            'autostart': 'true',
+            'params_file': LaunchConfiguration('nav_params_file'),
+        }.items(),
+        condition=IfCondition(LaunchConfiguration('nav')),
     )
 
     rviz_node = Node(
@@ -62,7 +79,13 @@ def generate_launch_description():
         foxglove_arg,
         included_launch,
         slam_arg,
+        DeclareLaunchArgument('nav', default_value=localization,
+                              description='Start Nav2 (defaults to the slam_loc setting)'),
+        DeclareLaunchArgument('nav_params_file', default_value=os.path.join(config, 'nav_param.yaml')),
+        DeclareLaunchArgument('map_file', default_value=os.path.join(share, 'maps', '2_floor'),
+                              description='Serialized SLAM graph path without extension'),
         slam_launch,
         slam_localization,
+        navigation,
         rviz_node,
     ])

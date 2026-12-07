@@ -13,7 +13,7 @@ from std_msgs.msg import String
 import tf2_ros
 import serial
 import re
-from transforms3d.euler import euler2quat
+import math
 
 class RobotDriverNode(Node):
     def __init__(self):
@@ -49,7 +49,10 @@ class RobotDriverNode(Node):
         self.tf_broadcaster = tf2_ros.TransformBroadcaster(self)
 
         # 4. Открываем Serial-порт
-        serial_port_path = "/dev/esp32"
+        serial_port_path = self.declare_parameter('serial_port', '/dev/esp32').value
+        self.wheel_separation = self.declare_parameter('wheel_separation_m', 0.187).value
+        if not math.isfinite(self.wheel_separation) or self.wheel_separation <= 0:
+            raise ValueError('wheel_separation_m must be positive and finite')
         self.ser = serial.Serial(serial_port_path, baudrate=115200, timeout=0.01)
         self.get_logger().info(f"Opened serial port: {serial_port_path}")
 
@@ -106,6 +109,10 @@ class RobotDriverNode(Node):
                 if not line:
                     continue
 
+                speed_match = self.speed_pattern.search(line)
+                if speed_match:
+                    left_mm_s, right_mm_s = map(float, speed_match.groups())
+
                 match = self.pos_pattern.search(line)
                 if match:
                     x = float(match.group(1)) / 1000.0
@@ -113,7 +120,6 @@ class RobotDriverNode(Node):
                     th = float(match.group(3))
 
                     now = self.get_clock().now().to_msg()
-                    q = euler2quat(0.0, 0.0, th)
 
                     odom_msg = Odometry()
                     odom_msg.header.stamp = now
@@ -121,10 +127,11 @@ class RobotDriverNode(Node):
                     odom_msg.child_frame_id = 'base_link'
                     odom_msg.pose.pose.position.x = x
                     odom_msg.pose.pose.position.y = y
-                    odom_msg.pose.pose.orientation.w = q[0]
-                    odom_msg.pose.pose.orientation.x = q[1]
-                    odom_msg.pose.pose.orientation.y = q[2]
-                    odom_msg.pose.pose.orientation.z = q[3]
+                    odom_msg.pose.pose.orientation.w = math.cos(th / 2)
+                    odom_msg.pose.pose.orientation.z = math.sin(th / 2)
+                    if speed_match:
+                        odom_msg.twist.twist.linear.x = (left_mm_s + right_mm_s) / 2000.0
+                        odom_msg.twist.twist.angular.z = (right_mm_s - left_mm_s) / (1000.0 * self.wheel_separation)
                     self.odom_pub.publish(odom_msg)
 
                     t = TransformStamped()
@@ -133,18 +140,12 @@ class RobotDriverNode(Node):
                     t.child_frame_id = 'base_link'
                     t.transform.translation.x = x
                     t.transform.translation.y = y
-                    t.transform.rotation.w = q[0]
-                    t.transform.rotation.x = q[1]
-                    t.transform.rotation.y = q[2]
-                    t.transform.rotation.z = q[3]
+                    t.transform.rotation = odom_msg.pose.pose.orientation
                     self.tf_broadcaster.sendTransform(t)
 
-                speed_match = self.speed_pattern.search(line)
                 if speed_match:
-                    vL_mm = float(speed_match.group(1))
-                    vR_mm = float(speed_match.group(2))
                     ros_msg = Float32()
-                    ros_msg.data = vL_mm + vR_mm
+                    ros_msg.data = left_mm_s + right_mm_s
                     self.speed_pub.publish(ros_msg)
 
         except serial.SerialException as e:

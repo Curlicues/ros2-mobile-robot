@@ -1,0 +1,11 @@
+# Named camera viewpoints, in map (x and y in metres, yaw in radians).
+workshop:
+  aliases: [мастерская, мастерскую, мастерской]
+  viewpoints:
+    south_wall: [1.65, -0.12, -1.5708]
+    east_wall: [1.75, 0.58, 0.0]
+kitchen:
+  aliases: [кухня, кухню, кухне]
+  viewpoints:
+    south_wall: [-1.12, -0.12, -1.5708]
+    west_wall: [-1.35, 0.35, 3.14159]

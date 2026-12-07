@@ -13,6 +13,7 @@ from launch.event_handlers import OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 import yaml
 
 
@@ -34,14 +35,14 @@ def prepare_world(share, directory, scenario):
             dx, dy, _ = map(float, size.text.split())
             walls.append((x, y, dx / 2, dy / 2))
     resolution = 0.02
-    width, height = 200, 150
-    origin = [-0.75, -1.50, 0.0]
+    width, height = 300, 150
+    origin = [-2.75, -1.50, 0.0]
     pixels = bytearray()
     for row in range(height):
         y = origin[1] + (height - row - 0.5) * resolution
         for col in range(width):
             x = origin[0] + (col + 0.5) * resolution
-            in_room = 1.05 <= x <= 3.05 and abs(y) <= 1.30
+            in_room = (-2.55 <= x <= -0.55 or 1.05 <= x <= 3.05) and abs(y) <= 1.30
             in_hall = -0.55 <= x <= 1.05 and abs(y) <= 0.65
             wall = any(abs(x - cx) <= rx and abs(y - cy) <= ry for cx, cy, rx, ry in walls)
             pixels.append(254 if (in_room or in_hall) and not wall else 0)
@@ -120,7 +121,9 @@ def start(context):
         nav_launch('navigation_launch.py'),
         Node(package='robot_sim', executable='find_cube', output='screen',
              condition=IfCondition(LaunchConfiguration('search')),
-             parameters=[{'use_sim_time': True}]),
+             parameters=[{'use_sim_time': True, **{
+                 key: ParameterValue(LaunchConfiguration(key), value_type=str)
+                 for key in ('mission', 'interpreter', 'model_url', 'model_name')}}]),
         RegisterEventHandler(OnShutdown(on_shutdown=[
             OpaqueFunction(function=lambda context: tmp.cleanup())])),
     ]
@@ -129,6 +132,11 @@ def start(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('scenario', default_value='found', choices=['found', 'empty', 'blocked']),
+        DeclareLaunchArgument('mission', default_value='workshop',
+                              choices=['workshop', 'two_rooms', 'interactive']),
+        DeclareLaunchArgument('interpreter', default_value='phrases', choices=['phrases', 'llm']),
+        DeclareLaunchArgument('model_url', default_value='http://localhost:9931/v1'),
+        DeclareLaunchArgument('model_name', default_value='qwen3-vl-8b-instruct'),
         DeclareLaunchArgument('gui', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('search', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('domain', default_value='71', description='Dedicated local simulation domain'),
