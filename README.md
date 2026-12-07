@@ -7,7 +7,7 @@
 ```bash
 cd /home/delchik/robot_project_codex/robot_pc
 source /opt/ros/jazzy/setup.bash
-colcon build --packages-select launchers
+colcon build --packages-up-to launchers
 source install/local_setup.bash
 ros2 launch launchers base_pc.launch.py slam_loc:=true
 ```
@@ -20,6 +20,26 @@ ros2 launch launchers base_pc.launch.py slam_loc:=true
 
 На одной строке `POS … ENC … SPD …` драйвер выдаёт `/odom` (`nav_msgs/Odometry`, reliable, глубина 10) с позой в `odom` и скоростью в `base_link`. Продольная скорость — среднее двух колёс в м/с, угловая — разность правой и левой скоростей в м/с, делённая на колею 0,187 м. Для старой строки только с `POS` публикуются поза и TF, поля скорости остаются нулевыми. Отдельная строка `SPD` обновляет `/speed` (сумма в мм/с). Драйвер использует скорости из того же отчёта, что и поза.
 
+### Поездка в комнату по имени
+
+Точки второго этажа хранятся в `robot_pc/config/2_floor_rooms.yaml`. Для каждой комнаты используется поза `viewpoints.arrival` в системе `map`: координаты X, Y в метрах и угол yaw в радианах. После изменения каталога повторите сборку PC-пакета `launchers`. Каталог устанавливается рядом с графом карты. При использовании другого графа по умолчанию берётся файл с тем же именем и суффиксом `_rooms.yaml`. Путь можно указать аргументом `rooms_file`.
+
+После подключения PC-overlay запустите
+
+```bash
+ros2 launch launchers base_pc.launch.py slam_loc:=true foxglove:=true room_commands:=true
+```
+
+Диспетчер ждёт активации Nav2 и выводит «Диспетчер готов». При запуске цель не отправляется. Проверьте локализацию в Foxglove. Чтобы начать поездку, в панели **Publish** выберите топик `/mission/command`, тип `std_msgs/msg/String` и однократно отправьте сообщение:
+
+```json
+{"data":"Поезжай в игровую"}
+```
+
+В терминале эквивалентная команда — `ros2 topic pub --once /mission/command std_msgs/msg/String "{data: 'Поезжай в игровую'}"`. Остальные команды — «Поезжай в коридор» и «Поезжай в спальню». Для просмотра результата заранее откройте `/mission/result` в Foxglove или выполните `ros2 topic echo /mission/result`. Статус также появляется в журнале launch. `ARRIVED bedroom/arrival` означает, что Nav2 подтвердил достижение позы спальни со своими допусками. В режиме команд по комнатам стандартная конфигурация разрешает контроллеру разворот к заданному курсу. При явном указании `nav_params_file` используются настройки этого файла. `BUSY` означает, что уже выполняется задание, `CLARIFY` — что нужно уточнить команду. Оба топика используют reliable/volatile с глубиной 10.
+
+Для этих поездок достаточно встроенного разбора фраз. Режим `interpreter:=llm` принимает адрес OpenAI-совместимого сервера через `model_url` и имя модели через `model_name`. Диспетчер на роботе принимает только действие поездки в комнату каталога. Распознавание куба по камере подключено в симуляционном сценарии.
+
 ## Симуляция квартиры
 
 Робот стартует в коридоре между кухней и мастерской. Проём каждой двери имеет ширину 80 см. Диспетчер сопоставляет название комнаты с каталогом `robot_pc/src/robot_sim/config/rooms.yaml`. Для поездки Nav2 получает первую позу комнаты, для поиска — по очереди две позы обзора. После прибытия OpenCV проверяет свежий кадр и при обнаружении зелёного куба сохраняет JPEG с рамкой.
@@ -29,7 +49,7 @@ ros2 launch launchers base_pc.launch.py slam_loc:=true
 ```bash
 cd /home/delchik/robot_project_codex/robot_pc
 source /opt/ros/jazzy/setup.bash
-colcon build --packages-select robot_sim
+colcon build --packages-up-to robot_sim
 source install/local_setup.bash
 ros2 launch robot_sim sim.launch.py scenario:=found
 ```

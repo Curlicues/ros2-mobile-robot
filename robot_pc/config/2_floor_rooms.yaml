@@ -1,0 +1,14 @@
+playroom:
+  aliases: [игровая, игровую, игровой]
+  viewpoints:
+    arrival: [0.95, 0.26, -0.36]  # пример: x (м), y (м), yaw (рад)
+
+bedroom:
+  aliases: [спальня, спальню, спальне]
+  viewpoints:
+    arrival: [6.11, -2.62, 0.0]
+
+hallway:
+  aliases: [коридор, коридору]
+  viewpoints:
+    arrival: [4.08, -0.72, -0.995]

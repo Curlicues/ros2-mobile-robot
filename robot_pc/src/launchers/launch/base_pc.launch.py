@@ -5,10 +5,11 @@ from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument
 from launch.launch_description_sources import PythonLaunchDescriptionSource, AnyLaunchDescriptionSource
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
 from ament_index_python.packages import get_package_share_directory
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import AndSubstitution, IfElseSubstitution, LaunchConfiguration, PathJoinSubstitution
 from launch.conditions import IfCondition, UnlessCondition
 
 
@@ -55,6 +56,12 @@ def generate_launch_description():
         condition=IfCondition(localization)
     )
 
+    nav_params = os.path.join(config, 'nav_param.yaml')
+    room_params = RewrittenYaml(
+        source_file=nav_params,
+        param_rewrites={'controller_server.ros__parameters.FollowPath.use_rotate_to_heading': 'true'},
+        convert_types=True,
+    )
     navigation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PathJoinSubstitution([
             FindPackageShare('nav2_bringup'), 'launch', 'navigation_launch.py'])),
@@ -64,6 +71,14 @@ def generate_launch_description():
             'params_file': LaunchConfiguration('nav_params_file'),
         }.items(),
         condition=IfCondition(LaunchConfiguration('nav')),
+    )
+
+    room_dispatcher = Node(
+        package='room_navigation', executable='room_dispatcher', output='screen',
+        condition=IfCondition(AndSubstitution(LaunchConfiguration('nav'),
+                                              LaunchConfiguration('room_commands'))),
+        parameters=[{key: ParameterValue(LaunchConfiguration(key), value_type=str)
+                     for key in ('rooms_file', 'interpreter', 'model_url', 'model_name')}],
     )
 
     rviz_node = Node(
@@ -81,11 +96,20 @@ def generate_launch_description():
         slam_arg,
         DeclareLaunchArgument('nav', default_value=localization,
                               description='Start Nav2 (defaults to the slam_loc setting)'),
-        DeclareLaunchArgument('nav_params_file', default_value=os.path.join(config, 'nav_param.yaml')),
         DeclareLaunchArgument('map_file', default_value=os.path.join(share, 'maps', '2_floor'),
                               description='Serialized SLAM graph path without extension'),
+        DeclareLaunchArgument('room_commands', default_value='false',
+                              description='Accept room commands when Nav2 is enabled'),
+        DeclareLaunchArgument('nav_params_file', default_value=IfElseSubstitution(
+            LaunchConfiguration('room_commands'), if_value=room_params, else_value=nav_params)),
+        DeclareLaunchArgument('rooms_file', default_value=[LaunchConfiguration('map_file'), '_rooms.yaml'],
+                              description='Room catalog for the active map'),
+        DeclareLaunchArgument('interpreter', default_value='phrases', choices=['phrases', 'llm']),
+        DeclareLaunchArgument('model_url', default_value='http://localhost:9931/v1'),
+        DeclareLaunchArgument('model_name', default_value='qwen3-vl-8b-instruct'),
         slam_launch,
         slam_localization,
         navigation,
+        room_dispatcher,
         rviz_node,
     ])
