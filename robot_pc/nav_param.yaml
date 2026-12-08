@@ -28,7 +28,7 @@ controller_server:
       transform_tolerance: 0.4
 
       # --- скорость ---
-      desired_linear_vel:       0.08         # м/с
+      desired_linear_vel:       0.14         # м/с
       max_robot_angular_vel:    1.8          # рад/с
       max_angular_accel:        2.0          # рад/с²
       use_velocity_scaled_lookahead_dist: true
