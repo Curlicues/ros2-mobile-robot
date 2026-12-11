@@ -10,6 +10,7 @@ from cv_bridge import CvBridge
 import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from room_navigation.dispatcher import RoomDispatcher
+from room_navigation.snapshot import snapshot_directory
 from sensor_msgs.msg import Image
 
 
@@ -19,6 +20,7 @@ class Search(RoomDispatcher):
         super().__init__('find_cube', catalog=str(share / 'config/rooms.yaml'), search=True)
         self.tree = str(share / 'config/search_tree.xml')
         self.mission = self.declare_parameter('mission', 'workshop').value
+        self.directory = snapshot_directory(self)
         self.frame = None
         self.bridge = CvBridge()
         self.create_subscription(Image, '/camera/image_raw', self.on_image, qos_profile_sensor_data)
@@ -63,7 +65,8 @@ class Search(RoomDispatcher):
             except TimeoutError as exc:
                 return f'ERROR {room}/{name}: {exc}'
             if image is not None:
-                path = Path(tempfile.mkdtemp(prefix='robot_sim_evidence_')) / 'green_cube.jpg'
+                self.directory.mkdir(parents=True, exist_ok=True)
+                path = Path(tempfile.mkdtemp(prefix='robot_sim_evidence_', dir=self.directory)) / 'green_cube.jpg'
                 if not cv2.imwrite(str(path), image):
                     raise OSError(f'Cannot write {path}')
                 return f'FOUND {name} {room} {path}'

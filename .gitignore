@@ -31,6 +31,9 @@ rosbags/
 *.db3
 *.mcap
 
+# Camera snapshots and capture metadata
+/snapshots/
+
 # PlatformIO
 .pio/
 
