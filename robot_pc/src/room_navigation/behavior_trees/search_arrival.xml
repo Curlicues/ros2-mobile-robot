@@ -1,0 +1,9 @@
+<root BTCPP_format="4" main_tree_to_execute="SearchArrival">
+  <include ros_pkg="nav2_bt_navigator" path="behavior_trees/navigate_to_pose_w_replanning_and_recovery.xml"/>
+  <BehaviorTree ID="SearchArrival">
+    <ReactiveFallback>
+      <GoalReached goal="{goal}"/>
+      <SubTree ID="MainTree" _autoremap="true"/>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

@@ -1,0 +1,159 @@
+import io
+import json
+import math
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+import yaml
+from rclpy.time import Time
+from sensor_msgs.msg import CompressedImage
+
+from room_navigation.room_intent import Mission, parse_mission
+from room_navigation.room_search import HardwareDispatcher, Observation, parse_observation
+from room_navigation.snapshot import RoomCamera
+
+ROOMS = {'bedroom': {'aliases': ['спальню'], 'viewpoints': {'arrival': [1, 2, 0]}}}
+TARGET = Mission('bedroom', 'find', 'красный мяч')
+
+
+def completion(value):
+    return io.BytesIO(json.dumps({'choices': [{'message': {'content': json.dumps(value)}}]}).encode())
+
+
+def test_model_contract():
+    reply = completion({'room': 'bedroom', 'action': 'find', 'object': 'красный мяч'})
+    with patch('room_navigation.room_intent.urlopen', return_value=reply) as send:
+        intent = parse_mission('Посмотри, есть ли в спальне красный мяч', ROOMS, None,
+                               'llm', 'http://mock/v1', 'test', search=True, any_object=True)
+    assert intent == TARGET
+    form = json.loads(send.call_args.args[0].data)['response_format']
+    assert form['type'] == 'json_schema' and form['json_schema']['strict']
+    schema = form['json_schema']['schema']
+    assert schema['properties']['room']['enum'] == ['bedroom', None]
+    assert set(schema['required']) == {'room', 'action', 'object'}
+
+
+@pytest.mark.parametrize('reply', [
+    {'room': 'cellar', 'action': 'go', 'object': None},
+    {'room': 'bedroom', 'action': 'find', 'object': ' '},
+    {'room': None, 'action': 'clarify', 'object': None},
+    {'room': 'bedroom', 'action': 'go', 'object': 'мяч'},
+    {'room': 'bedroom', 'action': 'go', 'object': None, 'x': 7},
+])
+def test_bad_model_intent(reply):
+    with patch('room_navigation.room_intent.urlopen', return_value=completion(reply)):
+        with pytest.raises((ValueError, OSError)):
+            parse_mission('команда', ROOMS, None, 'llm', 'http://mock/v1', 'test',
+                          search=True, any_object=True)
+
+
+def make_dispatcher():
+    node = Mock()
+    node.rooms = ROOMS
+    node.views = 8
+    node.search_tree = "/search_arrival.xml"
+    node.navigate.return_value = None
+    return node
+
+
+@pytest.mark.parametrize('outcomes,expected,turns', [
+    (['full'], 'FOUND', 0), (['absent', 'full'], 'FOUND', 1),
+    (['absent']*8, 'NOT_FOUND', 7), (['uncertain']+['absent']*7, 'INCONCLUSIVE', 7),
+])
+def test_search_at_one_position(outcomes, expected, turns):
+    node = make_dispatcher()
+    node.inspect.side_effect = [Observation(status, 0.5 if status == 'full' else None)
+                                for status in outcomes]
+    result = HardwareDispatcher.execute(node, TARGET)
+    assert result.split()[0] == expected
+    node.navigate.assert_called_once_with('bedroom', 'arrival', [1, 2, 0],
+                                          behavior_tree=node.search_tree)
+    assert node.turn.call_count == turns
+    assert node.camera.capture.call_count == turns + 1
+    assert node.camera.save.call_count == (expected == 'FOUND')
+
+
+def test_failed_arrival_or_camera_never_starts_spin():
+    node = make_dispatcher()
+    node.navigate.return_value = 'UNREACHABLE bedroom/arrival'
+    assert HardwareDispatcher.execute(node, TARGET).startswith('UNREACHABLE')
+    node.camera.capture.assert_not_called()
+    node.navigate.return_value = None
+    node.camera.capture.side_effect = TimeoutError('no camera')
+    assert HardwareDispatcher.execute(node, TARGET).startswith('ERROR')
+    node.turn.assert_not_called()
+
+
+def test_failed_spin_stops_inspection():
+    node = make_dispatcher()
+    node.inspect.return_value = Observation('absent')
+    node.turn.side_effect = RuntimeError('COLLISION_AHEAD')
+    with pytest.raises(RuntimeError):
+        HardwareDispatcher.execute(node, TARGET)
+    node.camera.capture.assert_called_once()
+
+
+def test_snapshot_uses_tf_at_image_time_and_keeps_jpeg(tmp_path):
+    camera = Mock()
+    camera.directory = tmp_path
+    frame = CompressedImage()
+    frame.header.stamp = Time(seconds=23).to_msg()
+    frame.header.frame_id = 'camera'
+    frame.data = [255, 216, 255, 217]
+    tf = SimpleNamespace(translation=SimpleNamespace(x=1.5, y=2.5),
+                         rotation=SimpleNamespace(x=0., y=0., z=0., w=1.))
+    camera.tf.lookup_transform.return_value.transform = tf
+    pose = RoomCamera.map_pose(camera, frame)
+    camera.tf.lookup_transform.assert_called_once_with('map', 'base_link', Time.from_msg(frame.header.stamp))
+    path = RoomCamera.save(camera, frame, pose)
+    assert path.read_bytes() == bytes(frame.data)
+    info = yaml.safe_load((path.parent / 'pose.yaml').read_text())
+    assert info['stamp_ns'] == 23_000_000_000
+    assert info['pose'] == dict(x_m=1.5, y_m=2.5, yaw_rad=0.)
+
+
+@pytest.mark.parametrize('box', [
+    [10, 300, 450, 700], [300, 10, 700, 450],
+    [550, 300, 990, 700], [300, 550, 700, 990],
+])
+def test_full_label_near_any_edge_counts_as_partial(box):
+    assert parse_observation({'status': 'full', 'bbox': box}).status == 'partial'
+
+
+@pytest.mark.parametrize('box', [[800, 100, 400, 900], [], [10, 10, 1010, 900],
+                                 [0.2, 0.1, 0.8, 0.9]])
+def test_invalid_box(box):
+    with pytest.raises(OSError):
+        parse_observation({'status': 'full', 'bbox': box})
+
+
+@pytest.mark.parametrize('center,angle', [(0.15, 20), (0.85, -20)])
+def test_fragment_triggers_turn_and_new_image(center, angle):
+    node = make_dispatcher()
+    node.camera.capture.side_effect = ['first', 'second']
+    node.camera.map_pose.side_effect = ['pose1', 'pose2']
+    node.inspect.side_effect = [Observation('partial', center), Observation('full', 0.5)]
+    assert HardwareDispatcher.execute(node, TARGET).startswith('FOUND')
+    node.turn.assert_called_once_with(pytest.approx(math.radians(angle)))
+    node.camera.save.assert_called_once_with('second', 'pose2')
+
+
+def test_best_fully_visible_frame_is_kept():
+    node = make_dispatcher()
+    node.camera.capture.side_effect = ['first', 'second', 'third']
+    node.camera.map_pose.side_effect = ['pose1', 'pose2', 'pose3']
+    node.inspect.side_effect = [Observation('full', 0.2), Observation('full', 0.37),
+                                Observation('partial', 0.5)]
+    assert HardwareDispatcher.execute(node, TARGET).startswith('FOUND')
+    node.camera.save.assert_called_once_with('second', 'pose2')
+
+
+def test_incomplete_object_only_resumes_planned_scan():
+    node = make_dispatcher()
+    node.inspect.side_effect = [Observation('partial', 0.9), Observation('absent'),
+                                *[Observation('partial', 0.5)] * 7]
+    assert HardwareDispatcher.execute(node, TARGET).startswith('INCONCLUSIVE')
+    angles = [math.degrees(call.args[0]) for call in node.turn.call_args_list]
+    assert angles == pytest.approx([-20, 65] + [45] * 6)
+    node.camera.save.assert_not_called()

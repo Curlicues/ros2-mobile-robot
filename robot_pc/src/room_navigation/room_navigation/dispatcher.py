@@ -13,7 +13,7 @@ from rclpy.node import Node
 from std_msgs.msg import String
 import yaml
 
-from .room_intent import interpret
+from .room_intent import parse_mission
 
 
 def load_rooms(path, *, require_arrival=True):
@@ -42,15 +42,16 @@ def load_rooms(path, *, require_arrival=True):
 
 
 class RoomDispatcher(Node):
-    def __init__(self, node_name='room_dispatcher', *, catalog='', search=False):
+    def __init__(self, node_name='room_dispatcher', *, catalog='', search=False, any_object=False):
         super().__init__(node_name)
         path = self.declare_parameter('rooms_file', catalog).value
         if not path:
             raise ValueError('Set rooms_file to the room catalog for the active map')
         self.rooms = load_rooms(path, require_arrival=not search)
-        self.search = search
+        self.any_object = any_object
+        self.search = search or any_object
         self.tree = ''  # Use the configured Nav2 navigation tree.
-        self.mode = self.declare_parameter('interpreter', 'phrases').value
+        self.mode = self.declare_parameter('interpreter', 'llm' if any_object else 'phrases').value
         self.model_url = self.declare_parameter('model_url', 'http://localhost:9931/v1').value
         self.model_name = self.declare_parameter('model_name', 'qwen3-vl-8b-instruct').value
         self.previous = None
@@ -90,10 +91,10 @@ class RoomDispatcher(Node):
         if not self.client.wait_for_server(timeout_sec=5):
             raise TimeoutError('NavigateToPose unavailable')
 
-    def navigate(self, room, name, pose_values):
+    def navigate(self, room, name, pose_values, *, behavior_tree=None):
         x, y, yaw = pose_values
         goal = NavigateToPose.Goal()
-        goal.behavior_tree = self.tree
+        goal.behavior_tree = self.tree if behavior_tree is None else behavior_tree
         goal.pose.header.frame_id = 'map'
         goal.pose.header.stamp = self.get_clock().now().to_msg()
         pose = goal.pose.pose
@@ -124,6 +125,10 @@ class RoomDispatcher(Node):
         error = self.navigate(room, name, poses[name])
         return error or f'ARRIVED {room}/{name}'
 
+    def execute(self, mission):
+        task = 'find_cube' if mission.action == 'find' else 'go'
+        return self.visit_room(mission.room, task)
+
     def run(self, commands=()):
         commands = iter(commands)
         self.busy = True
@@ -141,26 +146,30 @@ class RoomDispatcher(Node):
             self.busy = True
             self.get_logger().info(f'Command: {text}')
             try:
-                room, task = interpret(text, self.rooms, self.previous, self.mode,
-                                       self.model_url, self.model_name, search=self.search)
+                mission = parse_mission(text, self.rooms, self.previous, self.mode,
+                                       self.model_url, self.model_name, search=self.search,
+                                       any_object=self.any_object)
             except OSError as exc:
                 self.report(f'MODEL_ERROR {exc}')
                 continue
             except (ValueError, KeyError, TypeError, IndexError) as exc:
                 self.report(f'CLARIFY {exc}')
                 continue
-            self.previous = task
+            self.previous = mission
             try:
-                self.report(self.visit_room(room, task))
+                self.report(self.execute(mission))
             except TimeoutError as exc:
                 # A lost action response can leave the goal active on the server.
-                self.report(f'ERROR {room}: {exc}; состояние цели неизвестно')
+                self.report(f'ERROR {mission.room}: {exc}')
                 return
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.report(f'ERROR {mission.room}: {exc}')
 
 
 def main():
     rclpy.init()
-    node = RoomDispatcher()
+    from .room_search import HardwareDispatcher
+    node = HardwareDispatcher()
     try:
         node.run()
     except KeyboardInterrupt:

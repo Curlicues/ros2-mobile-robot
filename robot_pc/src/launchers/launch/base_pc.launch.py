@@ -98,7 +98,7 @@ def generate_launch_description():
         DeclareLaunchArgument('nav_params_file', default_value=nav_params),
         DeclareLaunchArgument('rooms_file', default_value=[LaunchConfiguration('map_file'), '_rooms.yaml'],
                               description='Room catalog for the active map'),
-        DeclareLaunchArgument('interpreter', default_value='phrases', choices=['phrases', 'llm']),
+        DeclareLaunchArgument('interpreter', default_value='llm', choices=['phrases', 'llm']),
         DeclareLaunchArgument('model_url', default_value='http://localhost:9931/v1'),
         DeclareLaunchArgument('model_name', default_value='qwen3-vl-8b-instruct'),
         slam_launch,
