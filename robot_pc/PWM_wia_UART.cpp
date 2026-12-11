@@ -41,11 +41,13 @@ float pidKi = 0.3;
 float pidKd = 0;
 float pidKff = 0.48;
 
-// Глобальные PID-состояния
-float errorLeftIntegral = 0;
-float errorRightIntegral = 0;
-float prevErrorLeft = 0;
-float prevErrorRight = 0;
+struct WheelPID {
+  float integral = 0;
+  float previousError = 0;
+  float previousTarget = 0;
+};
+
+WheelPID leftPID, rightPID;
 uint32_t lastPIDTime = 0;
 
 // Переменные компенсации прямолинейного движения
@@ -75,7 +77,6 @@ bool parseMotionParameter(const String& command, float* parameter);
 void computeWheelsPID();
 void updateOdometry();
 void computeSpeed();
-void resetPID();
 void computeDistance();
 
 void left_interrupt() {
@@ -116,6 +117,7 @@ void setup() {
   ledcAttachPin(LEFT_PWM, LEFT_CHANNEL);
   ledcSetup(RIGHT_CHANNEL, 1000, 8);
   ledcAttachPin(RIGHT_PWM, RIGHT_CHANNEL);
+  lastPIDTime = millis();
 }
 
 void loop() {
@@ -140,7 +142,8 @@ void loop() {
     if (commandParameter){
       if (commandParameter<=distanceOverMovement || commandParameter<=abs(angleOverMovement)){
         Serial.println("Motion is complete, STOP!");
-        targetLeftWheelSpeed = 0, targetRightWheelSpeed = 0, commandParameter=0;  
+        setRobotVelocity(0, 0);
+        commandParameter = 0;
       }
     }
     Serial.printf("POS X=%.2f Y=%.2f Th=%.2f ", xPos, yPos, theta);
@@ -155,67 +158,34 @@ void loop() {
   }
 }
 
+float computeWheelOutput(float target, float measured, float dt, WheelPID& state) {
+  if (target == 0) {
+    state = WheelPID{};
+    return 0;
+  }
+
+  float error = target - measured;
+  // При старте и реверсе не переносим интеграл и производную прошлого движения.
+  if (state.previousTarget == 0 || (target > 0) != (state.previousTarget > 0)) {
+    state.integral = 0;
+    state.previousError = error;
+  }
+
+  state.integral = constrain(state.integral + error * dt, -100.0f, 100.0f);
+  float derivative = (error - state.previousError) / dt;
+  state.previousError = error;
+  state.previousTarget = target;
+  return pidKff * target + pidKp * error + pidKi * state.integral + pidKd * derivative;
+}
+
 void computeWheelsPID() {
-  // Ограничение интегральной составляющей (anti-windup)
-  const float integralLimit = 100.0;
-
-  // Добавляем переменные для отслеживания предыдущих целевых скоростей
-  static float lastTargetLeft = 0.0;
-  static float lastTargetRight = 0.0;
-
-  // Сброс интегральной составляющей при изменении целевой скорости
-  // (anti-windup)
-  if (targetLeftWheelSpeed != lastTargetLeft) {
-    resetPID();
-    lastTargetLeft = targetLeftWheelSpeed;
-  }
-  if (targetRightWheelSpeed != lastTargetRight) {
-    resetPID();
-    lastTargetRight = targetRightWheelSpeed;
-  }
-  if (targetLeftWheelSpeed == 0 && targetRightWheelSpeed == 0) {
-    resetPID();
-  }
-
-  // Вычисляем интервал dt (в секундах)
   uint32_t now = millis();
   float dt = (now - lastPIDTime) / 1000.0f;
-  // Если dt слишком мал, задаём минимальное значение, чтобы избежать деления на
-  // 0
-  if (dt < 0.001f) dt = 0.001f;
   lastPIDTime = now;
+  if (dt < 0.001f) dt = 0.001f;
 
-  // Ошибки для левого и правого колес: разница между требуемой и измеренной
-  // скоростью (в мм/с)
-  float errorLeft = targetLeftWheelSpeed - vlSpeedFiltered;
-  float errorRight = targetRightWheelSpeed - vrSpeedFiltered;
-
-  // Обновляем интегральную составляющую
-  errorLeftIntegral += errorLeft * dt;
-  errorRightIntegral += errorRight * dt;
-  // Ограничиваем интеграл, чтобы избежать «windup»
-  errorLeftIntegral =
-      constrain(errorLeftIntegral, -integralLimit, integralLimit);
-  errorRightIntegral =
-      constrain(errorRightIntegral, -integralLimit, integralLimit);
-
-  // Вычисляем производную ошибки
-  float derivativeLeft = (errorLeft - prevErrorLeft) / dt;
-  float derivativeRight = (errorRight - prevErrorRight) / dt;
-
-  // Сохраняем текущие ошибки для следующего цикла
-  prevErrorLeft = errorLeft;
-  prevErrorRight = errorRight;
-
-  // Вычисляем PID-выход для каждого колеса
-  float pidLeft =
-      pidKp * errorLeft + pidKi * errorLeftIntegral + pidKd * derivativeLeft;
-  float pidRight =
-      pidKp * errorRight + pidKi * errorRightIntegral + pidKd * derivativeRight;
-
-  // Добавляем feedforward для улучшения динамики управления
-  float outputLeft = pidLeft + pidKff * targetLeftWheelSpeed;
-  float outputRight = pidRight + pidKff * targetRightWheelSpeed;
+  float outputLeft = computeWheelOutput(targetLeftWheelSpeed, vlSpeedFiltered, dt, leftPID);
+  float outputRight = computeWheelOutput(targetRightWheelSpeed, vrSpeedFiltered, dt, rightPID);
 
   // --- Компенсация прямолинейного движения ---
   if (goingStraight && fabs(targetLeftWheelSpeed) > 1.0 &&
@@ -332,7 +302,7 @@ void processCommand(String command) {
   } 
   else if (command.startsWith("STOP")) {
     Serial.println("STOP command");
-    targetLeftWheelSpeed = 0, targetRightWheelSpeed = 0;
+    setRobotVelocity(0, 0);
   } else {
     Serial.println("ERROR: Unknown command");
   }
@@ -420,9 +390,9 @@ void setRobotVelocity(float linearVelocity, float angularVelocity) {
   if (fabs(linearVelocity) < 10 && fabs(angularVelocity) < 0.1) {
     targetLeftWheelSpeed = 0;
     targetRightWheelSpeed = 0;
-    vlSpeedFiltered = 0;
-    vrSpeedFiltered = 0;
-    resetPID();
+    leftPID = WheelPID{};
+    rightPID = WheelPID{};
+    setMotorsPWM(0, 0, 0, 0);
     goingStraight = false;
     return;
   }
@@ -489,18 +459,6 @@ void computeSpeed() {
   vrSpeedFiltered = ALPHA * vrSpeed + (1.0f - ALPHA) * vrSpeedFiltered;
   last_speed_right_encoder = right_encoder_value;
   lastSpeedTime = now;
-}
-
-// Функция сброса PID-переменных (интегральная и дифференциальная составляющие,
-// а также фильтрованные скорости)
-void resetPID() {
-  errorLeftIntegral = 0;
-  errorRightIntegral = 0;
-  prevErrorLeft = 0;
-  prevErrorRight = 0;
-  vlSpeedFiltered = 0;
-  vrSpeedFiltered = 0;
-  lastPIDTime = millis();
 }
 
 void computeDistance() {
