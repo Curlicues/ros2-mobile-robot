@@ -29,18 +29,29 @@ class FloorVelocityPreview(Node):
 
     def on_status(self, msg):
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-        clear = any(s.name == 'floor_observer/forward_path' and s.level == DiagnosticStatus.OK
-                    and s.message == 'clear' and any(v.key == 'stop_preview' and v.value == 'pass'
-                                                     for v in s.values) for s in msg.status)
+        scale = 0.0
+        for status in msg.status:
+            if status.name != 'floor_observer/forward_path':
+                continue
+            fields = {v.key: v.value for v in status.values}
+            valid = status.level in (DiagnosticStatus.OK, DiagnosticStatus.WARN)
+            if (valid and status.message in ('clear', 'blocked')
+                    and fields.get('stop_preview') in ('pass', 'slow')):
+                try:
+                    scale = float(fields['speed_scale'])
+                except (KeyError, ValueError):
+                    pass
+            break
         if self.last_clear_stamp is not None and stamp < self.last_clear_stamp:
             self.clear_until = 0.0
             self.last_clear_stamp = stamp
             return
-        if not clear or stamp <= 0:
+        if not 0 < scale <= 1 or stamp <= 0:
             self.clear_until = 0.0
         elif self.last_clear_stamp is None or stamp > self.last_clear_stamp:
             self.clear_until = monotonic() + 1.0
             self.last_clear_stamp = stamp
+            self.speed_scale = scale
 
     def publish_preview(self):
         now = monotonic()
@@ -51,6 +62,11 @@ class FloorVelocityPreview(Node):
                 or any((cmd.linear.y, cmd.linear.z, cmd.angular.x, cmd.angular.y))
                 or (cmd.linear.x > 0 and now >= self.clear_until)):
             cmd = Twist()
+        elif cmd.linear.x > 0 and self.speed_scale < 1:
+            scaled = Twist()
+            scaled.linear.x = cmd.linear.x * self.speed_scale
+            scaled.angular.z = cmd.angular.z * self.speed_scale
+            cmd = scaled
         self.pub.publish(cmd)
 
 

@@ -13,7 +13,24 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Header
 
 
-def locate(frame):
+def contact_scale(points, shape):
+    """Estimate a preview speed fraction from supported ground-contact pixels."""
+    h, w = shape[:2]
+    x, y = np.asarray(points, dtype=float).T * np.array([[319/(w-1)], [239/(h-1)]])
+    # Reference tape centres, corrected for the slight camera roll (px at x=160).
+    row = y - 0.023*(x-160)
+    distance = np.interp(row, [120, 132, 140, 158], [60, 40, 30, 20])
+    forward_scale = np.clip((distance-20)/40, 0, 1)
+    # Extrapolate the full corridor beyond the image edges before removing
+    # its 15 mm margins. The Nav2 footprint is 240 mm wide.
+    left = 119*(154-y)/35
+    right = 220 + 99*(y-121)/41
+    margin = (right-left)*15/270
+    core = (x >= left+margin) & (x <= right-margin)
+    return float(np.min(np.where(core, forward_scale, np.maximum(0.5, forward_scale))))
+
+
+def locate(frame, *, speed_scales=None):
     """Compare the lower scene to the visible floor at the foot of the image."""
     h, w = frame.shape[:2]
     # Visible corridor on the operator's 320x240 reference image. Both side
@@ -68,6 +85,8 @@ def locate(frame):
             continue
         inside = [pt for pt in edge if cv2.pointPolygonTest(polygon, pt, False) >= 0]
         hit = len(inside) >= max(2, round(.02*w))
+        if hit and speed_scales is not None:
+            speed_scales.append(contact_scale(inside, frame.shape))
         point = max(inside if hit else edge, key=lambda pt: pt[1])
         contacts.append((hit, point, (x, y, width, height)))
     return polygon, contacts
@@ -145,7 +164,12 @@ class FloorObserver(Node):
                     fields.append(KeyValue(key='time_issue', value=reason))
                 elif state == 'stale_frame':
                     return  # Watchdog tick while the latest frame is still fresh.
-        decision = self.preview.update(state, stamp, self.max_age_ns)
+        scale = self.speed_scale if state == 'blocked' else float(state == 'clear')
+        decision = self.preview.update('clear' if scale > 0 else state, stamp, self.max_age_ns)
+        if decision == 'pass' and scale < 1:
+            decision = 'slow'
+        if state in ('clear', 'blocked'):
+            fields.append(KeyValue(key='speed_scale', value=f'{scale:.4f}'))
         status = DiagnosticStatus(level=level, name='floor_observer/forward_path', message=state,
                                   values=[KeyValue(key='stop_preview', value=decision), *fields])
         self.status_pub.publish(DiagnosticArray(header=header, status=[status]))
@@ -168,7 +192,9 @@ class FloorObserver(Node):
         if frame is None:
             self.report(DiagnosticStatus.ERROR, 'invalid_image')
             return
-        polygon, contacts = locate(frame)
+        scales = []
+        polygon, contacts = locate(frame, speed_scales=scales)
+        self.speed_scale = min(scales, default=1.0)
         blocked = any(hit for hit, _, _ in contacts)
         self.frame_detection = 'blocked' if blocked else 'clear'
         level = DiagnosticStatus.WARN if blocked else DiagnosticStatus.OK

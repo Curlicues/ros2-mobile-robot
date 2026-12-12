@@ -129,3 +129,10 @@ def test_stop_preview_requires_distinct_recent_clear_frames():
     assert [preview.update(state, stamp, 2) for state, stamp in states] == [
         'hold', 'hold', 'hold', 'pass', 'stop', 'hold', 'hold', 'hold', 'hold',
         'pass', 'unknown', 'hold', 'unknown']
+
+
+def test_calibrated_preview_at_tape_rows():
+    from laya_control.floor_observer import contact_scale
+    for row, expected in [(120, 1.), (132, .5), (140, .25), (158, 0.)]:
+        assert contact_scale([(160, row)], (240, 320)) == expected
+    assert contact_scale([(5, 154)], (240, 320)) == .5

@@ -13,7 +13,8 @@ def test_velocity_preview():
     cmd = Twist()
     cmd.linear.x, cmd.angular.z = .14, .3
     status = DiagnosticStatus(level=DiagnosticStatus.OK, name='floor_observer/forward_path',
-                              message='clear', values=[KeyValue(key='stop_preview', value='pass')])
+                              message='clear', values=[KeyValue(key='stop_preview', value='pass'),
+                                                       KeyValue(key='speed_scale', value='1')])
     msg = DiagnosticArray(status=[status])
     msg.header.stamp.sec = 1
 
@@ -35,6 +36,13 @@ def test_velocity_preview():
         msg.header.stamp.sec += 1
         Preview.on_status(n, msg)
         check(cmd)
+        status.values[0].value = 'slow'
+        status.values[1].value = '0.5'
+        msg.header.stamp.sec += 1
+        Preview.on_status(n, msg)
+        half = Twist()
+        half.linear.x, half.angular.z = .07, .15
+        check(half)
         status.values[0].value = 'hold'
         Preview.on_status(n, msg)
         check(Twist())
