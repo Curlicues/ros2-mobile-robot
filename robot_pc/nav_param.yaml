@@ -24,13 +24,14 @@ controller_server:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       lookahead_dist:           0.15
       use_path_orientations:    false
-      use_rotate_to_heading:    false
+      use_rotate_to_heading:    true
+      rotate_to_heading_angular_vel: 0.7  # рад/с, как у команды ROTATE
       transform_tolerance: 0.4
 
       # --- скорость ---
       desired_linear_vel:       0.14         # м/с
       max_robot_angular_vel:    1.8          # рад/с
-      max_angular_accel:        2.0          # рад/с²
+      max_angular_accel:        14.0         # рад/с²: допускает цель 0.7 рад/с с места при 20 Гц
       use_velocity_scaled_lookahead_dist: true
       regulate_turning_velocity: true
       
