@@ -1,5 +1,5 @@
 """Check the overlay decision for synthetic floor scenes."""
-from laya_control.floor_observer import locate
+from laya_control.floor_observer import locate, StopPreview
 import numpy as np
 
 
@@ -66,10 +66,10 @@ def test_status_sequence_on_camera_loss_and_recovery():
     from rclpy.time import Time
     from sensor_msgs.msg import CompressedImage
 
-    node = SimpleNamespace(last_header=None, max_age_ns=10**9, pub=Mock(), status_pub=Mock(),
-                           get_clock=Mock())
+    node = SimpleNamespace(preview=StopPreview(), last_header=None, max_age_ns=10**9,
+                           max_lead_ns=500_000_000,
+                           pub=Mock(), status_pub=Mock(), get_clock=Mock())
     node.report = lambda *args: FloorObserver.report(node, *args)
-    node.fresh = lambda: FloorObserver.fresh(node)
 
     def verify(state, level):
         report = node.status_pub.publish.call_args.args[0]
@@ -89,6 +89,23 @@ def test_status_sequence_on_camera_loss_and_recovery():
         FloorObserver.on_image(node, msg)
         verify(state, level)
         frame[110:175, 130:190] = 30
+    node.get_clock().now.return_value = Time(seconds=9, nanoseconds=800_000_000)
+    FloorObserver.on_image(node, msg)
+    verify('blocked', DiagnosticStatus.WARN)
+    last_new_ns = node.last_new_ns
+    node.last_new_ns -= 2*10**9
+    FloorObserver.on_image(node, msg)
+    verify('stale_frame', DiagnosticStatus.STALE)
+    report = node.status_pub.publish.call_args.args[0]
+    assert any(v.value == 'stream_timeout' for v in report.status[0].values)
+    node.last_new_ns = last_new_ns
+    node.get_clock().now.return_value = Time(seconds=9)
+    FloorObserver.on_image(node, msg)
+    verify('stale_frame', DiagnosticStatus.STALE)
+    report = node.status_pub.publish.call_args.args[0]
+    assert {v.key: v.value for v in report.status[0].values} == {
+        'stop_preview': 'unknown', 'time_issue': 'future_stamp',
+        'frame_age_ms': '-1000.0', 'frame_detection': 'blocked'}
     node.get_clock().now.return_value = Time(seconds=12)
     FloorObserver.check_camera(node)
     verify('stale_frame', DiagnosticStatus.STALE)
@@ -102,3 +119,13 @@ def test_status_sequence_on_camera_loss_and_recovery():
     msg.data = saved
     FloorObserver.on_image(node, msg)
     verify('blocked', DiagnosticStatus.WARN)
+
+
+def test_stop_preview_requires_distinct_recent_clear_frames():
+    preview = StopPreview()
+    states = [('clear', 1), ('clear', 1), ('clear', 2), ('clear', 3), ('blocked', 4),
+              ('clear', 5), ('clear', 6), ('clear', 10), ('clear', 11), ('clear', 12),
+              ('stale_frame', 12), ('clear', 13), ('invalid_image', 14)]
+    assert [preview.update(state, stamp, 2) for state, stamp in states] == [
+        'hold', 'hold', 'hold', 'pass', 'stop', 'hold', 'hold', 'hold', 'hold',
+        'pass', 'unknown', 'hold', 'unknown']
