@@ -54,3 +54,51 @@ def test_floor_seam_in_cast_shadow_does_not_create_second_object():
     image[153:156, 285:] = 210
     _, contacts = locate(image)
     assert len(contacts) == 1 and not contacts[0][0]
+
+
+def test_status_sequence_on_camera_loss_and_recovery():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import cv2
+    from diagnostic_msgs.msg import DiagnosticStatus
+    from laya_control.floor_observer import FloorObserver
+    from rclpy.time import Time
+    from sensor_msgs.msg import CompressedImage
+
+    node = SimpleNamespace(last_header=None, max_age_ns=10**9, pub=Mock(), status_pub=Mock(),
+                           get_clock=Mock())
+    node.report = lambda *args: FloorObserver.report(node, *args)
+    node.fresh = lambda: FloorObserver.fresh(node)
+
+    def verify(state, level):
+        report = node.status_pub.publish.call_args.args[0]
+        assert (report.status[0].message, report.status[0].level) == (state, level)
+        if node.last_header:
+            assert report.header == node.last_header
+
+    FloorObserver.check_camera(node)
+    verify('waiting_for_camera', DiagnosticStatus.STALE)
+    frame = np.full((240, 320, 3), 165, np.uint8)
+    msg = CompressedImage(format='jpeg')
+    msg.header.frame_id = 'camera'
+    msg.header.stamp = Time(seconds=10).to_msg()
+    node.get_clock().now.return_value = Time(seconds=10.2)
+    for state, level in [('clear', DiagnosticStatus.OK), ('blocked', DiagnosticStatus.WARN)]:
+        msg.data = cv2.imencode('.jpg', frame)[1].tobytes()
+        FloorObserver.on_image(node, msg)
+        verify(state, level)
+        frame[110:175, 130:190] = 30
+    node.get_clock().now.return_value = Time(seconds=12)
+    FloorObserver.check_camera(node)
+    verify('stale_frame', DiagnosticStatus.STALE)
+    FloorObserver.on_image(node, msg)
+    verify('stale_frame', DiagnosticStatus.STALE)
+    msg.header.stamp = Time(seconds=12).to_msg()
+    saved = bytes(msg.data)
+    msg.data = b'broken'
+    FloorObserver.on_image(node, msg)
+    verify('invalid_image', DiagnosticStatus.ERROR)
+    msg.data = saved
+    FloorObserver.on_image(node, msg)
+    verify('blocked', DiagnosticStatus.WARN)

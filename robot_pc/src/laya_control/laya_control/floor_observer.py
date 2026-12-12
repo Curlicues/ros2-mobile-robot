@@ -1,10 +1,14 @@
 """Visualize candidate floor contacts from a forward-facing camera."""
+from math import isfinite
+
 import cv2
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CompressedImage
+from std_msgs.msg import Header
 
 
 def locate(frame):
@@ -73,17 +77,52 @@ class FloorObserver(Node):
     def __init__(self):
         super().__init__('floor_observer')
         topic = self.declare_parameter('image_topic', '/camera/image_raw/compressed').value
+        max_age = self.declare_parameter('max_frame_age_s', 1.0).value
+        if not isfinite(max_age) or max_age <= 0:
+            raise ValueError('max_frame_age_s must be finite and positive')
+        self.max_age_ns = round(max_age * 1e9)
+        self.last_header = None
+        self.status_pub = self.create_publisher(DiagnosticArray, '/laya/floor_status', 1)
+        self.create_timer(0.25, self.check_camera)
         self.pub = self.create_publisher(CompressedImage, '/laya/floor_overlay', 1)
         self.create_subscription(CompressedImage, topic, self.on_image,
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
 
+    def report(self, level, state):
+        header = self.last_header if self.last_header is not None else Header()
+        status = DiagnosticStatus(level=level, name='floor_observer/forward_path', message=state)
+        self.status_pub.publish(DiagnosticArray(header=header, status=[status]))
+
+    def fresh(self):
+        stamp = self.last_header.stamp
+        stamp_ns = stamp.sec * 10**9 + stamp.nanosec
+        age = self.get_clock().now().nanoseconds - stamp_ns
+        return stamp_ns > 0 and 0 <= age <= self.max_age_ns
+
+    def check_camera(self):
+        if self.last_header is None:
+            self.report(DiagnosticStatus.STALE, 'waiting_for_camera')
+        elif not self.fresh():
+            self.report(DiagnosticStatus.STALE, 'stale_frame')
+
     def on_image(self, msg):
-        if not msg.data:
-            return
-        frame = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+        self.last_header = msg.header
+        frame = None
+        if msg.data:
+            try:
+                frame = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+            except cv2.error:
+                pass
         if frame is None:
+            self.report(DiagnosticStatus.ERROR, 'invalid_image')
             return
         polygon, contacts = locate(frame)
+        if not self.fresh():
+            self.report(DiagnosticStatus.STALE, 'stale_frame')
+        elif any(hit for hit, _, _ in contacts):
+            self.report(DiagnosticStatus.WARN, 'blocked')
+        else:
+            self.report(DiagnosticStatus.OK, 'clear')
         cv2.polylines(frame, [polygon], True, (255, 220, 0), 1)
         right_x, right_y = map(int, polygon[2])
         cv2.putText(frame, '~60 cm', (right_x, right_y-4), cv2.FONT_HERSHEY_SIMPLEX,
