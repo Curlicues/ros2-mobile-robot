@@ -15,7 +15,7 @@ setup(
     zip_safe=True,
     maintainer='delchik',
     maintainer_email='hadievadel@gmail.com',
-    description='TODO: Package description',
+    description='Camera-based observation of the forward path using Laya Vision',
     license='TODO: License declaration',
     extras_require={
         'test': [
@@ -25,6 +25,7 @@ setup(
     entry_points={
         'console_scripts': [
             'laya_control = laya_control.laya_node:main',
+            'floor_observer = laya_control.floor_observer:main',
         ],
     },
 )

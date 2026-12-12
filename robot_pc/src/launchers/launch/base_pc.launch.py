@@ -76,6 +76,13 @@ def generate_launch_description():
                      for key in ('rooms_file', 'interpreter', 'model_url', 'model_name')}],
     )
 
+    laya_node = Node(
+        package='laya_control', executable='laya_control', output='screen',
+        condition=IfCondition(LaunchConfiguration('laya')),
+        parameters=[{'model_path': ParameterValue(LaunchConfiguration('laya_model_path'),
+                                                  value_type=str)}],
+    )
+
     rviz_node = Node(
         package='rviz2',
         executable='rviz2',
@@ -101,6 +108,10 @@ def generate_launch_description():
         DeclareLaunchArgument('interpreter', default_value='llm', choices=['phrases', 'llm']),
         DeclareLaunchArgument('model_url', default_value='http://localhost:9931/v1'),
         DeclareLaunchArgument('model_name', default_value='qwen3-vl-8b-instruct'),
+        DeclareLaunchArgument('laya', default_value='false',
+                              description='Observe the forward camera with Laya Vision'),
+        DeclareLaunchArgument('laya_model_path', default_value='~/llm/global_models/laya-vision'),
+        laya_node,
         slam_launch,
         slam_localization,
         navigation,

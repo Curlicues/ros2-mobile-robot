@@ -4,6 +4,6 @@ set -e
 cd "$(dirname "$(realpath "$0")")"
 
 source /opt/ros/jazzy/setup.bash
-source "$HOME/robot_pc/.venv/bin/activate"
+source .venv/bin/activate
 
-colcon build --base-paths src
+python /usr/bin/colcon build --base-paths src "$@"
