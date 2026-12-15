@@ -48,7 +48,7 @@ def generate_launch_description():
         package='usb_cam_publisher',
         executable='camera_node',
         name='camera_node',
-        parameters=[{'width': 640, 'height': 480, 'publish_raw':False}],
+        parameters=[{'width': 640, 'height': 480, 'publish_raw': False, 'target_fps': 15.0}],
         output='log',
         condition=IfCondition(cam_on)
     )

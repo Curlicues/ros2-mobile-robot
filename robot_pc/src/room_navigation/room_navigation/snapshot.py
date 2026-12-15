@@ -10,6 +10,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
+from robot_camera_interfaces.srv import CaptureImage
 from sensor_msgs.msg import CompressedImage
 from tf2_ros import Buffer, TransformException, TransformListener
 import yaml
@@ -35,29 +36,69 @@ def snapshot_label(value, fallback):
 class RoomCamera:
     def __init__(self, node):
         self.node = node
-        topic = node.declare_parameter('image_topic', '/camera/image_raw/compressed').value
+        default_topic = '/camera/image_raw/compressed'
+        self.topic = node.declare_parameter('image_topic', default_topic).value
+        default_service = '/camera/capture' if self.topic == default_topic else ''
+        service = node.declare_parameter('capture_service', default_service).value
+        self.client = node.create_client(CaptureImage, service) if service else None
         self.directory = snapshot_directory(node)
-        self.frame = None
-        self.sub = node.create_subscription(CompressedImage, topic, self.on_image, qos_profile_sensor_data)
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, node)
 
-    def on_image(self, image):
-        self.frame = image
-
     def capture(self):
         after = self.node.get_clock().now().nanoseconds + 300_000_000
-        end = time.monotonic() + 8
+        start = time.monotonic()
+        end = start + 8
+        if self.client is not None:
+            # Allow the chassis to settle and DDS to discover the service.
+            while time.monotonic() < start + 1.0:
+                if time.monotonic() >= start + .3 and self.client.service_is_ready():
+                    break
+                rclpy.spin_once(self.node, timeout_sec=.05)
+            if self.client.service_is_ready():
+                return self._request_image(after, end)
+            self.node.get_logger().warning(
+                f'Сервис снимков недоступен, использую поток {self.topic}')
+        return self._stream_image(after, end)
+
+    def _fresh(self, frame, after):
+        stamp = Time.from_msg(frame.header.stamp).nanoseconds
+        age = self.node.get_clock().now().nanoseconds - stamp
+        if stamp < after or not 0 <= age < 1_000_000_000:
+            return False
+        data = bytes(frame.data)
+        if not (data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')):
+            raise ValueError('Камера прислала кадр не в формате JPEG')
+        return True
+
+    def _request_image(self, after, end):
         while time.monotonic() < end:
-            rclpy.spin_once(self.node, timeout_sec=0.1)
-            if self.frame is None:
-                continue
-            stamp = Time.from_msg(self.frame.header.stamp).nanoseconds
-            if stamp >= after and 0 <= self.node.get_clock().now().nanoseconds - stamp < 1_000_000_000:
-                data = bytes(self.frame.data)
-                if data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9'):
-                    return self.frame
-                raise ValueError('Камера прислала кадр не в формате JPEG')
+            future = self.client.call_async(CaptureImage.Request())
+            rclpy.spin_until_future_complete(self.node, future, timeout_sec=max(0., end-time.monotonic()))
+            if not future.done():
+                future.cancel()
+                raise TimeoutError('Нет ответа сервиса снимков камеры')
+            reply = future.result()
+            if reply.error:
+                raise ValueError(f'Ошибка камеры: {reply.error}')
+            if self._fresh(reply.image, after):
+                return reply.image
+            # A clock offset can put the first frame before the settling deadline.
+            time.sleep(.1)
+        raise TimeoutError('Сервис камеры вернул устаревшие кадры, проверьте часы Pi и PC')
+
+    def _stream_image(self, after, end):
+        frames = []
+        subscription = self.node.create_subscription(
+            CompressedImage, self.topic, frames.append, qos_profile_sensor_data)
+        try:
+            while time.monotonic() < end:
+                rclpy.spin_once(self.node, timeout_sec=.1)
+                if frames and self._fresh(frames[-1], after):
+                    return frames[-1]
+                frames.clear()
+        finally:
+            self.node.destroy_subscription(subscription)
         raise TimeoutError('Нет свежего JPEG после остановки')
 
     def map_pose(self, frame):

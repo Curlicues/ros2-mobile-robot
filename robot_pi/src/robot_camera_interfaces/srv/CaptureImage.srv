@@ -1,0 +1,4 @@
+# Capture the next frame at the original camera resolution.
+---
+sensor_msgs/CompressedImage image
+string error

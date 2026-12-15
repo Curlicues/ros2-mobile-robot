@@ -84,6 +84,33 @@ ros2 topic pub --once /mission/command std_msgs/msg/String "{data: 'Стоп'}"
 
 Для каждого найденного предмета создаётся одна папка, например `snapshots/красный_мяч_bedroom_2026-12-15_14-30-05`. Время кадра указано в местном часовом поясе PC. При совпадении имён добавляется суффикс `_2`, `_3` и т. д.
 
+### Снимки по запросу и видеопоток
+
+После обновления исходников соберите обе стороны в отдельных терминалах. Пакет `robot_camera_interfaces` находится в `robot_pi/src`, в `robot_pc/src` используется относительная ссылка на него. Для сборки PC сохраните обе папки проекта.
+
+На Pi из `robot_pi` выполните
+
+```bash
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install --packages-up-to usb_cam_publisher launchers
+source install/local_setup.bash
+ros2 launch launchers base.launch.py
+```
+
+На PC из `robot_pc` выполните
+
+```bash
+./build.sh --packages-up-to room_navigation
+source /opt/ros/jazzy/setup.bash
+source install/local_setup.bash
+ros2 service type /camera/capture
+ros2 run room_navigation room_snapshot
+```
+
+Базовый запуск Pi публикует JPEG 320×240 с целевой частотой 15 Гц в `/camera/image_raw/compressed` (`sensor_msgs/msg/CompressedImage`, best effort, volatile, глубина 1). Для поиска и ручного снимка PC вызывает `/camera/capture` (`robot_camera_interfaces/srv/CaptureImage`, reliable, volatile, глубина 10). Пустой запрос возвращает один JPEG исходного размера камеры (в базовом запуске 640×480) в поле `image`. При ошибке заполнено поле `error`. В обоих случаях система координат изображения — `camera`, метка времени берётся с часов ROS на Pi при чтении кадра.
+
+Сервис ждёт следующий кадр до 1 с. PC отводит до 8 с на получение свежего снимка с учётом выдержки 0,3 с после остановки. Если сервис не обнаружен за 1 с, PC выдаёт предупреждение и временно подписывается на видеопоток. При явном указании другого `image_topic` используется этот поток, если также не задан `capture_service`. Проверьте разрешение по пути, который напечатала команда `room_snapshot`, с помощью `file /путь/к/image.jpg`.
+
 ### Снимок с камеры на стоящем роботе
 
 С включённой камерой Pi запустите в PC-overlay:
@@ -92,7 +119,7 @@ ros2 topic pub --once /mission/command std_msgs/msg/String "{data: 'Стоп'}"
 ros2 run room_navigation room_snapshot
 ```
 
-Команда сохраняет свежий JPEG из `/camera/image_raw/compressed` (`sensor_msgs/msg/CompressedImage`, best effort, volatile) в каталоге `snapshots/manual_unknown_ГГГГ-ММ-ДД_ЧЧ-ММ-СС` корня проекта и печатает путь. В `pose.yaml` рядом с ним записываются метка кадра, система камеры и поза `base_link` в `map` на момент кадра (метры, радианы). Когда TF недоступен, поле `pose` равно `null`. Каталог можно сменить через `--ros-args -p snapshot_dir:=/путь`. Команда работает без диспетчера и модельного сервера.
+Команда сохраняет полученный JPEG в каталоге `snapshots/manual_unknown_ГГГГ-ММ-ДД_ЧЧ-ММ-СС` корня проекта и печатает путь. В `pose.yaml` рядом с ним записываются метка кадра, система камеры и поза `base_link` в `map` на момент кадра (метры, радианы). Когда TF недоступен, поле `pose` равно `null`. Каталог можно сменить через `--ros-args -p snapshot_dir:=/путь`. Команда работает без диспетчера и модельного сервера.
 
 ## Laya в Foxglove: препятствия ниже лидара
 

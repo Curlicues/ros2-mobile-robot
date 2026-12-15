@@ -2,15 +2,14 @@
 # usb_cam_publisher/camera_node.py
 import time
 import threading
-from collections import deque
 
 import cv2
-import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import (
     QoSProfile, QoSReliabilityPolicy, QoSHistoryPolicy, QoSDurabilityPolicy
 )
+from robot_camera_interfaces.srv import CaptureImage
 from sensor_msgs.msg import Image, CompressedImage
 from std_msgs.msg import Header, Float32
 
@@ -83,8 +82,9 @@ class USBCamBridge(Node):
         self.pub_img_raw = self.create_publisher(Image, "camera/image_raw", qos_raw) if self.publish_raw else None
         self.pub_img_cmp = self.create_publisher(CompressedImage, "camera/image_raw/compressed", qos_cmp) if self.publish_compressed else None
 
-        # Очередь «последний кадр»
-        self._queue: deque[np.ndarray] = deque(maxlen=1)
+        self._frame_ready = threading.Condition()
+        self._latest = None
+        self.create_service(CaptureImage, 'camera/capture', self._capture_image)
 
         # Состояние
         self._fps_frames = 0
@@ -152,13 +152,33 @@ class USBCamBridge(Node):
                 time.sleep(0.2)
                 continue
 
-            if self.scale and self.scale != 1.0:
-                nw = max(1, int(frame.shape[1] * self.scale))
-                nh = max(1, int(frame.shape[0] * self.scale))
-                frame = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_AREA)
-
-            self._queue.append(frame)
+            stamp = self.get_clock().now().to_msg()
+            with self._frame_ready:
+                self._latest = (stamp, frame)
+                self._frame_ready.notify_all()
             self._last_new_frame_t = time.time()
+
+    def _capture_image(self, request, response):
+        # Wait for a new read, even if a cached image is available.
+        with self._frame_ready:
+            previous = self._latest
+            if not self._frame_ready.wait_for(lambda: self._latest is not previous, timeout=1.0):
+                response.error = 'No new camera frame within 1 s'
+                return response
+            stamp, frame = self._latest
+        try:
+            if self.mono:
+                frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            ok, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+        except cv2.error as exc:
+            response.error = str(exc)
+            return response
+        if not ok:
+            response.error = 'JPEG encoding failed'
+            return response
+        response.image = CompressedImage(
+            header=Header(stamp=stamp, frame_id=self.frame_id), format='jpeg', data=jpeg.tobytes())
+        return response
 
     # --- Публикация ---
     def _publish_loop(self):
@@ -180,9 +200,14 @@ class USBCamBridge(Node):
                     self._cap = None
                 time.sleep(0.1)
 
-            frame = self._queue[-1] if self._queue else None
-            if frame is not None:
-                stamp = self.get_clock().now().to_msg()
+            with self._frame_ready:
+                latest = self._latest
+            if latest is not None:
+                stamp, frame = latest
+                if self.scale and self.scale != 1.0:
+                    nw = max(1, int(frame.shape[1] * self.scale))
+                    nh = max(1, int(frame.shape[0] * self.scale))
+                    frame = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_AREA)
 
                 # Готовим изображения
                 if self.mono:
