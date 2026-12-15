@@ -1,9 +1,11 @@
 """Dispatch text commands to named arrival poses in the ROS map frame."""
+from concurrent.futures import ThreadPoolExecutor
 import math
 from pathlib import Path
 import time
 
 from action_msgs.msg import GoalStatus
+from geometry_msgs.msg import PoseStamped
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
 from nav2_msgs.action import ComputePathToPose, NavigateToPose
@@ -41,6 +43,10 @@ def load_rooms(path, *, require_arrival=True):
     return rooms
 
 
+class MissionCanceled(Exception):
+    """The operator requested cancellation of the current mission."""
+
+
 class RoomDispatcher(Node):
     def __init__(self, node_name='room_dispatcher', *, catalog='', search=False, any_object=False):
         super().__init__(node_name)
@@ -55,6 +61,8 @@ class RoomDispatcher(Node):
         self.model_url = self.declare_parameter('model_url', 'http://localhost:9931/v1').value
         self.model_name = self.declare_parameter('model_name', 'qwen3-vl-8b-instruct').value
         self.previous = None
+        self.cancel_requested = False
+        self.active_goal = None
         self.command = None
         self.busy = False
         self.result = self.create_publisher(String, '/mission/result', 10)
@@ -66,6 +74,16 @@ class RoomDispatcher(Node):
         self.result.publish(String(data=text))
 
     def on_command(self, message):
+        if self.any_object and message.data.strip().casefold().rstrip('.!') in (
+                'стоп', 'отмена', 'отмени поиск', 'stop', 'cancel'):
+            if self.busy:
+                self.cancel_requested = True
+                if self.active_goal is not None:
+                    self.active_goal.cancel_goal_async()
+            else:
+                self.command = None
+                self.report('CANCELED Нет активного задания')
+            return
         if self.busy or self.command is not None:
             self.report('BUSY Дождитесь окончания текущего задания.')
         else:
@@ -91,27 +109,61 @@ class RoomDispatcher(Node):
         if not self.client.wait_for_server(timeout_sec=5):
             raise TimeoutError('NavigateToPose unavailable')
 
-    def navigate(self, room, name, pose_values, *, behavior_tree=None):
+    def goal_pose(self, pose_values):
         x, y, yaw = pose_values
-        goal = NavigateToPose.Goal()
-        goal.behavior_tree = self.tree if behavior_tree is None else behavior_tree
-        goal.pose.header.frame_id = 'map'
-        goal.pose.header.stamp = self.get_clock().now().to_msg()
-        pose = goal.pose.pose
+        target = PoseStamped()
+        target.header.frame_id = 'map'
+        target.header.stamp = self.get_clock().now().to_msg()
+        pose = target.pose
         pose.position.x, pose.position.y = float(x), float(y)
         pose.orientation.z, pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+        return target
+
+    def check_cancel(self):
+        if self.cancel_requested:
+            raise MissionCanceled()
+
+    def model_call(self, function, *args, **kwargs):
+        # Keep processing operator commands while the HTTP client waits.
+        self.check_cancel()
+        if self.mode != 'llm':
+            return function(*args, **kwargs)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(function, *args, **kwargs)
+            while not future.done():
+                rclpy.spin_once(self, timeout_sec=0.1)
+            self.check_cancel()
+            return future.result()
+
+    def action_result(self, handle, timeout):
+        self.active_goal = handle
+        try:
+            if self.cancel_requested:
+                handle.cancel_goal_async()
+            result = handle.get_result_async()
+            try:
+                reply = self.wait(result, timeout)
+            except TimeoutError:
+                self.wait(handle.cancel_goal_async(), 5)
+                reply = self.wait(result, 10)
+                if reply.status == GoalStatus.STATUS_CANCELED:
+                    self.check_cancel()
+                    raise RuntimeError('Nav2 timeout, goal canceled')
+            self.check_cancel()
+            return reply
+        finally:
+            self.active_goal = None
+
+    def navigate(self, room, name, pose_values, *, behavior_tree=None):
+        self.check_cancel()
+        goal = NavigateToPose.Goal()
+        goal.behavior_tree = self.tree if behavior_tree is None else behavior_tree
+        goal.pose = self.goal_pose(pose_values)
         self.get_logger().info(f'Visiting {room}/{name}')
         handle = self.wait(self.client.send_goal_async(goal), 10)
         if not handle.accepted:
             return f'ERROR {room}/{name}: Nav2 rejected the goal'
-        result = handle.get_result_async()
-        try:
-            reply = self.wait(result, 180)
-        except TimeoutError:
-            self.wait(handle.cancel_goal_async(), 5)
-            reply = self.wait(result, 10)
-            if reply.status == GoalStatus.STATUS_CANCELED:
-                return f'ERROR {room}/{name}: navigation timed out and was cancelled'
+        reply = self.action_result(handle, 180)
         if reply.status != GoalStatus.STATUS_SUCCEEDED:
             if reply.result.error_code == ComputePathToPose.Result.NO_VALID_PATH:
                 return f'UNREACHABLE {room}/{name}'
@@ -144,11 +196,15 @@ class RoomDispatcher(Node):
                     return
                 text, self.command = self.command, None
             self.busy = True
+            self.cancel_requested = False
             self.get_logger().info(f'Command: {text}')
             try:
-                mission = parse_mission(text, self.rooms, self.previous, self.mode,
-                                       self.model_url, self.model_name, search=self.search,
-                                       any_object=self.any_object)
+                mission = self.model_call(
+                    parse_mission, text, self.rooms, self.previous, self.mode, self.model_url,
+                    self.model_name, search=self.search, any_object=self.any_object)
+            except MissionCanceled:
+                self.report('CANCELED')
+                continue
             except OSError as exc:
                 self.report(f'MODEL_ERROR {exc}')
                 continue
@@ -158,6 +214,8 @@ class RoomDispatcher(Node):
             self.previous = mission
             try:
                 self.report(self.execute(mission))
+            except MissionCanceled:
+                self.report(f'CANCELED {mission.room}')
             except TimeoutError as exc:
                 # A lost action response can leave the goal active on the server.
                 self.report(f'ERROR {mission.room}: {exc}')

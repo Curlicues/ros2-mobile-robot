@@ -1,4 +1,4 @@
-"""Search from one catalogued position using Nav2 Spin and the local VLM."""
+"""Search from planned room viewpoints using Nav2 Spin and the local VLM."""
 import base64
 from dataclasses import dataclass
 import math
@@ -6,10 +6,14 @@ from pathlib import Path
 
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
-from nav2_msgs.action import Spin
+from nav2_msgs.action import ComputePathToPose, Spin
+from nav_msgs.msg import OccupancyGrid
 from rclpy.action import ActionClient
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from visualization_msgs.msg import Marker, MarkerArray
 
 from .dispatcher import RoomDispatcher
+from .preview import map_views, room_markers
 from .room_intent import request_json
 from .snapshot import RoomCamera
 
@@ -47,7 +51,51 @@ class HardwareDispatcher(RoomDispatcher):
         if type(self.views) is not int or not 4 <= self.views <= 24:
             raise ValueError('scan_views must be between 4 and 24')
 
+        self.multi_search = self.declare_parameter('room_search', False).value
+        self.grid = None
+        if self.multi_search:
+            qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            self.create_subscription(OccupancyGrid, '/map', self.on_map, qos)
+            self.progress = self.create_publisher(MarkerArray, '/mission/search_progress', qos)
+            self.planner = ActionClient(self, ComputePathToPose, 'compute_path_to_pose')
+
+    def on_map(self, msg):
+        self.grid = msg
+
+    def path_available(self, pose):
+        self.check_cancel()
+        if not self.planner.wait_for_server(timeout_sec=2):
+            raise RuntimeError('ComputePathToPose недоступен')
+        goal = ComputePathToPose.Goal(goal=self.goal_pose(pose), use_start=False)
+        handle = self.wait(self.planner.send_goal_async(goal), 5)
+        if not handle.accepted:
+            raise RuntimeError('Nav2 отклонил проверку пути')
+        reply = self.action_result(handle, 15)
+        codes = ComputePathToPose.Result
+        if reply.result.error_code in (codes.NO_VALID_PATH, codes.GOAL_OCCUPIED,
+                                       codes.GOAL_OUTSIDE_MAP):
+            return False
+        if reply.status != GoalStatus.STATUS_SUCCEEDED or reply.result.error_code:
+            raise RuntimeError(f'Проверка пути прервана, Nav2 {reply.result.error_code}')
+        path = reply.result.path.poses
+        if not path:
+            return False
+        end = path[-1].pose.position
+        return math.hypot(end.x - pose[0], end.y - pose[1]) <= 0.25
+
+    def show_progress(self, room, views, states):
+        clear = Marker(action=Marker.DELETEALL)
+        clear.header.frame_id = 'map'
+        markers = room_markers(room, self.rooms[room]['boundary'], views)
+        colors = {'pending': (.6, .6, .6), 'active': (1., .65, .05),
+                  'visited': (.2, .9, .3), 'skipped': (1., .2, .2)}
+        for marker in markers[1:]:
+            state = states[(marker.id - 1) // 2]
+            marker.color.r, marker.color.g, marker.color.b = colors[state]
+        self.progress.publish(MarkerArray(markers=[clear, *markers]))
+
     def turn(self, angle):
+        self.check_cancel()
         if not self.spin_client.wait_for_server(timeout_sec=2):
             raise RuntimeError('Nav2 Spin недоступен')
         goal = Spin.Goal()
@@ -56,13 +104,7 @@ class HardwareDispatcher(RoomDispatcher):
         handle = self.wait(self.spin_client.send_goal_async(goal), 5)
         if not handle.accepted:
             raise RuntimeError('Nav2 отклонил поворот')
-        result = handle.get_result_async()
-        try:
-            reply = self.wait(result, 20)
-        except TimeoutError:
-            self.wait(handle.cancel_goal_async(), 5)
-            self.wait(result, 10)
-            raise
+        reply = self.action_result(handle, 20)
         if reply.status != GoalStatus.STATUS_SUCCEEDED or reply.result.error_code:
             raise RuntimeError(f'Поворот прерван, Nav2 {reply.result.error_code}')
 
@@ -93,11 +135,64 @@ class HardwareDispatcher(RoomDispatcher):
         room = mission.room
         if self.camera is None:
             self.camera = RoomCamera(self)
-        error = self.navigate(room, 'arrival', self.rooms[room]['viewpoints']['arrival'],
-                              behavior_tree=self.search_tree)
-        if error:
-            return error
+        spec = self.rooms[room]
+        arrival = spec['viewpoints']['arrival']
+        if not self.multi_search or 'boundary' not in spec:
+            error = self.navigate(room, 'arrival', arrival, behavior_tree=self.search_tree)
+            return error or self.scan(mission, 'arrival')
 
+        if self.grid is None:
+            return f'ERROR {room}: нет карты /map'
+        views = map_views(self.grid, spec)
+        if not views:
+            return f'ERROR {room}: проверьте свободное место у arrival'
+        states = ['pending'] * len(views)
+        try:
+            return self.search_positions(mission, arrival, views, states)
+        finally:
+            if 'active' in states:
+                states[states.index('active')] = 'pending'
+                self.show_progress(room, views, states)
+
+    def search_positions(self, mission, arrival, views, states):
+        room = mission.room
+        inconclusive = False
+        for index, view in enumerate(views):
+            self.check_cancel()
+            name = 'arrival' if index == 0 else f'view_{index+1}'
+            pose = arrival if index == 0 else (view.x, view.y, view.yaw)
+            states[index] = 'active'
+            self.show_progress(room, views, states)
+            self.get_logger().info(f'Поиск {room}: позиция {index+1}/{len(views)}')
+            if index and not self.path_available(pose):
+                error = f'UNREACHABLE {room}/{name}'
+            else:
+                error = self.navigate(room, name, pose, behavior_tree=self.search_tree)
+            if error:
+                if not error.startswith('UNREACHABLE '):
+                    return error
+                self.get_logger().warning(error)
+                states[index] = 'skipped'
+                inconclusive = True
+            else:
+                result = self.scan(mission, name)
+                status = result.split()[0]
+                if status not in ('NOT_FOUND', 'INCONCLUSIVE', 'FOUND'):
+                    return result
+                states[index] = 'visited'
+                inconclusive |= status == 'INCONCLUSIVE'
+                if status == 'FOUND':
+                    self.show_progress(room, views, states)
+                    return result
+            self.show_progress(room, views, states)
+        visited = states.count('visited')
+        if not visited:
+            return f'UNREACHABLE {room}'
+        status = 'INCONCLUSIVE' if inconclusive else 'NOT_FOUND'
+        return f'{status} {room}: {mission.target}, осмотрено позиций: {visited}/{len(views)}'
+
+    def scan(self, mission, name):
+        room = mission.room
         step = 2 * math.pi / self.views
         offset = 0.0
         inconclusive = False
@@ -112,12 +207,15 @@ class HardwareDispatcher(RoomDispatcher):
                 try:
                     frame = self.camera.capture()
                 except TimeoutError as exc:
-                    return f'ERROR {room}/arrival: {exc}'
+                    self.check_cancel()
+                    return f'ERROR {room}/{name}: {exc}'
+                self.check_cancel()
                 pose = self.camera.map_pose(frame)
+                self.check_cancel()
                 try:
-                    observation = self.inspect(frame, mission.target)
+                    observation = self.model_call(self.inspect, frame, mission.target)
                 except OSError as exc:
-                    return f'MODEL_ERROR {room}/arrival: {exc}'
+                    return f'MODEL_ERROR {room}/{name}: {exc}'
                 if observation.status in ('partial', 'uncertain'):
                     inconclusive = True
                 if observation.center_x is None:
@@ -132,7 +230,7 @@ class HardwareDispatcher(RoomDispatcher):
                 self.turn(angle)
                 offset += angle
             if best is not None:
-                path = self.camera.save(*best)
-                return f'FOUND {room}/arrival {mission.target}: {path}'
+                path = self.camera.save(*best, goal=mission.target, room=room)
+                return f'FOUND {room}/{name} {mission.target}: {path}'
         result = 'INCONCLUSIVE' if inconclusive else 'NOT_FOUND'
-        return f'{result} {room}/arrival: {mission.target}, осмотрено направлений: {self.views}'
+        return f'{result} {room}/{name}: {mission.target}, осмотрено направлений: {self.views}'

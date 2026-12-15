@@ -1,7 +1,8 @@
 """Capture a fresh JPEG from the Pi camera; use the image stamp for the map pose."""
+from datetime import datetime
 from math import atan2
 from pathlib import Path
-import tempfile
+import re
 import time
 
 from ament_index_python.packages import get_package_prefix
@@ -23,6 +24,12 @@ def snapshot_directory(node):
         if (root / 'robot_pc/src/room_navigation/package.xml').is_file():
             return root / 'snapshots'
     raise ValueError('Проект не найден рядом с ROS overlay. Укажите параметр snapshot_dir.')
+
+
+def snapshot_label(value, fallback):
+    # Reserve space for both labels, the timestamp and a collision suffix.
+    cleaned = re.sub(r'[^\w-]+', '_', value).strip('_-')
+    return cleaned.encode('utf-8')[:110].decode('utf-8', 'ignore').rstrip('_-') or fallback
 
 
 class RoomCamera:
@@ -68,10 +75,20 @@ class RoomCamera:
                 rclpy.spin_once(self.node, timeout_sec=0.05)
         return pose
 
-    def save(self, frame, pose):
+    def save(self, frame, pose, *, goal='manual', room='unknown'):
         stamp = Time.from_msg(frame.header.stamp)
         self.directory.mkdir(parents=True, exist_ok=True)
-        directory = Path(tempfile.mkdtemp(prefix='view_', dir=self.directory))
+        timestamp = datetime.fromtimestamp(frame.header.stamp.sec).strftime('%Y-%m-%d_%H-%M-%S')
+        name = f"{snapshot_label(goal, 'manual')}_{snapshot_label(room, 'unknown')}_{timestamp}"
+        directory = self.directory / name
+        suffix = 2
+        while True:
+            try:
+                directory.mkdir()
+                break
+            except FileExistsError:
+                directory = self.directory / f'{name}_{suffix}'
+                suffix += 1
         path = directory / 'image.jpg'
         path.write_bytes(bytes(frame.data))
         (directory / 'pose.yaml').write_text(yaml.safe_dump(dict(

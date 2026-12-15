@@ -51,6 +51,10 @@ def test_bad_model_intent(reply):
 def make_dispatcher():
     node = Mock()
     node.rooms = ROOMS
+    node.multi_search = False
+    node.scan = HardwareDispatcher.scan.__get__(node)
+    node.search_positions = HardwareDispatcher.search_positions.__get__(node)
+    node.model_call.side_effect = lambda function, *args: function(*args)
     node.views = 8
     node.search_tree = "/search_arrival.xml"
     node.navigate.return_value = None
@@ -107,6 +111,8 @@ def test_snapshot_uses_tf_at_image_time_and_keeps_jpeg(tmp_path):
     pose = RoomCamera.map_pose(camera, frame)
     camera.tf.lookup_transform.assert_called_once_with('map', 'base_link', Time.from_msg(frame.header.stamp))
     path = RoomCamera.save(camera, frame, pose)
+    assert path.parent.parent == tmp_path
+    assert path.parent.name.startswith('manual_unknown_')
     assert path.read_bytes() == bytes(frame.data)
     info = yaml.safe_load((path.parent / 'pose.yaml').read_text())
     assert info['stamp_ns'] == 23_000_000_000
@@ -136,7 +142,7 @@ def test_fragment_triggers_turn_and_new_image(center, angle):
     node.inspect.side_effect = [Observation('partial', center), Observation('full', 0.5)]
     assert HardwareDispatcher.execute(node, TARGET).startswith('FOUND')
     node.turn.assert_called_once_with(pytest.approx(math.radians(angle)))
-    node.camera.save.assert_called_once_with('second', 'pose2')
+    node.camera.save.assert_called_once_with('second', 'pose2', goal=TARGET.target, room='bedroom')
 
 
 def test_best_fully_visible_frame_is_kept():
@@ -146,7 +152,7 @@ def test_best_fully_visible_frame_is_kept():
     node.inspect.side_effect = [Observation('full', 0.2), Observation('full', 0.37),
                                 Observation('partial', 0.5)]
     assert HardwareDispatcher.execute(node, TARGET).startswith('FOUND')
-    node.camera.save.assert_called_once_with('second', 'pose2')
+    node.camera.save.assert_called_once_with('second', 'pose2', goal=TARGET.target, room='bedroom')
 
 
 def test_incomplete_object_only_resumes_planned_scan():
@@ -157,3 +163,92 @@ def test_incomplete_object_only_resumes_planned_scan():
     angles = [math.degrees(call.args[0]) for call in node.turn.call_args_list]
     assert angles == pytest.approx([-20, 65] + [45] * 6)
     node.camera.save.assert_not_called()
+
+
+def multi_dispatcher():
+    node = make_dispatcher()
+    node.multi_search = True
+    node.rooms = {'bedroom': dict(ROOMS['bedroom'], boundary=[[0, 0], [5, 0], [5, 4], [0, 4]])}
+    node.grid.info.width = 100
+    node.grid.info.height = 80
+    node.grid.info.resolution = .05
+    node.grid.header.frame_id = 'map'
+    node.grid.data = [0] * 8000
+    node.grid.info.origin.position = SimpleNamespace(x=0., y=0.)
+    node.grid.info.origin.orientation = SimpleNamespace(x=0., y=0., z=0., w=1.)
+    return node
+
+
+def test_search_skips_unreachable_and_stops_at_first_match():
+    node = multi_dispatcher()
+    node.path_available.side_effect = [False, True]
+    node.inspect.side_effect = [Observation('absent')]*8 + [Observation('full', .5)]
+    result = HardwareDispatcher.execute(node, TARGET)
+    assert result.startswith('FOUND bedroom/view_3')
+    assert node.navigate.call_count == 2
+    assert node.camera.save.call_count == 1
+    assert node.show_progress.call_args.args[2][:3] == ['visited', 'skipped', 'visited']
+
+
+def test_search_with_skipped_positions_is_incomplete():
+    node = multi_dispatcher()
+    node.path_available.return_value = False
+    node.inspect.return_value = Observation('absent')
+    assert HardwareDispatcher.execute(node, TARGET).startswith('INCONCLUSIVE bedroom:')
+    node.navigate.assert_called_once()
+
+
+def test_cancel_active_nav2_goal():
+    from room_navigation.dispatcher import MissionCanceled, RoomDispatcher
+    node = make_dispatcher()
+    node.busy = True
+    node.cancel_requested = False
+    node.check_cancel = RoomDispatcher.check_cancel.__get__(node)
+    handle = Mock()
+    node.wait.side_effect = lambda *_: RoomDispatcher.on_command(node, SimpleNamespace(data='Стоп!'))
+    with pytest.raises(MissionCanceled):
+        RoomDispatcher.action_result(node, handle, 20)
+    handle.cancel_goal_async.assert_called_once()
+    assert node.active_goal is None
+
+
+@pytest.mark.parametrize('end_x, expected', [(1.0, True), (1.4, False)])
+def test_preflight_checks_path_endpoint(end_x, expected):
+    from action_msgs.msg import GoalStatus
+    from geometry_msgs.msg import PoseStamped
+    from nav2_msgs.action import ComputePathToPose
+    node = make_dispatcher()
+    node.goal_pose.return_value = PoseStamped()
+    end = PoseStamped()
+    end.pose.position.x = end_x
+    result = ComputePathToPose.Result()
+    result.path.poses = [end]
+    node.action_result.return_value = SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
+                                                      result=result)
+    assert HardwareDispatcher.path_available(node, [1., 0., 0.]) is expected
+    assert not node.planner.send_goal_async.call_args.args[0].use_start
+
+
+def test_progress_after_full_scan():
+    from rclpy.serialization import serialize_message
+    node = multi_dispatcher()
+    node.show_progress = HardwareDispatcher.show_progress.__get__(node)
+    node.inspect.return_value = Observation('absent')
+    assert HardwareDispatcher.execute(node, TARGET).startswith('NOT_FOUND')
+    markers = node.progress.publish.call_args.args[0]
+    assert serialize_message(markers)
+    assert node.navigate.call_count > 1
+    assert all(m.color.g > m.color.r for m in markers.markers[2:])
+
+
+def test_snapshot_flat_name_and_duplicate_timestamp(tmp_path):
+    from datetime import datetime
+    camera = Mock(directory=tmp_path)
+    frame = CompressedImage()
+    frame.header.stamp.sec = 1797100000
+    timestamp = datetime.fromtimestamp(frame.header.stamp.sec).strftime('%Y-%m-%d_%H-%M-%S')
+    name = f'красный_мяч_bedroom_{timestamp}'
+    for suffix in ('', '_2'):
+        path = RoomCamera.save(camera, frame, None, goal='../красный мяч', room='bedroom')
+        assert path == tmp_path / (name + suffix) / 'image.jpg'
+        assert (path.parent / 'pose.yaml').is_file()

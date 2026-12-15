@@ -13,6 +13,18 @@ from .dispatcher import load_rooms
 from .viewpoints import plan_views
 
 
+def map_views(msg, spec):
+    info = msg.info
+    if (msg.header.frame_id != 'map' or info.resolution <= 0 or not msg.data
+            or len(msg.data) != info.width * info.height):
+        raise ValueError('Expected a valid occupancy grid in map')
+    grid = np.asarray(msg.data).reshape(info.height, info.width)
+    p, q = info.origin.position, info.origin.orientation
+    origin = (p.x, p.y, atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z)))
+    return plan_views(grid, info.resolution, origin, spec['boundary'],
+                      spec['viewpoints']['arrival'])
+
+
 def room_markers(room, boundary, views):
     def marker(kind, index, color, size):
         item = Marker(ns=room, id=index, type=kind)
@@ -62,21 +74,12 @@ class SearchPreview(Node):
         self.previous = key
         self.markers = MarkerArray(markers=[Marker(action=Marker.DELETEALL)])
         self.markers.markers[0].header.frame_id = 'map'
-        if (msg.header.frame_id != 'map' or info.resolution <= 0 or not msg.data
-                or len(msg.data) != info.width * info.height):
-            self.get_logger().error('Expected a valid occupancy grid in map')
-            self.publish()
-            return
-        grid = np.asarray(msg.data).reshape(info.height, info.width)
-        p, q = info.origin.position, info.origin.orientation
-        origin = (p.x, p.y, atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z)))
         for room, spec in self.rooms.items():
             if 'boundary' not in spec:
                 self.get_logger().warning(f'{room}: missing boundary')
                 continue
             try:
-                views = plan_views(grid, info.resolution, origin, spec['boundary'],
-                                   spec['viewpoints']['arrival'])
+                views = map_views(msg, spec)
                 self.markers.markers.extend(room_markers(room, spec['boundary'], views))
             except (TypeError, ValueError) as error:
                 self.get_logger().error(f'{room}: {error}')

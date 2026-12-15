@@ -73,7 +73,9 @@ def generate_launch_description():
         condition=IfCondition(AndSubstitution(LaunchConfiguration('nav'),
                                               LaunchConfiguration('room_commands'))),
         parameters=[{key: ParameterValue(LaunchConfiguration(key), value_type=str)
-                     for key in ('rooms_file', 'interpreter', 'model_url', 'model_name')}],
+                     for key in ('rooms_file', 'interpreter', 'model_url', 'model_name')},
+                    {'room_search': ParameterValue(LaunchConfiguration('room_search'),
+                                                   value_type=bool)}],
     )
 
     room_preview = Node(
@@ -107,6 +109,8 @@ def generate_launch_description():
                               description='Start Nav2 (defaults to the slam_loc setting)'),
         DeclareLaunchArgument('map_file', default_value=os.path.join(share, 'maps', '2_floor'),
                               description='Serialized SLAM graph path without extension'),
+        DeclareLaunchArgument('room_search', default_value='false',
+                              description='Search all planned views for find commands'),
         DeclareLaunchArgument('room_commands', default_value='false',
                               description='Accept room commands when Nav2 is enabled'),
         DeclareLaunchArgument('nav_params_file', default_value=nav_params),
