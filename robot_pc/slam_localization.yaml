@@ -22,6 +22,8 @@ slam_toolbox:
     use_scan_matching: true
 
     # --- Критерии key-frame ---
+    # Учитывать поворот на месте, даже когда центр базы почти неподвижен.
+    check_min_dist_and_heading_precisely: true
     minimum_travel_distance: 0.05
     minimum_travel_heading: 0.05
     minimum_time_interval: 0.05
