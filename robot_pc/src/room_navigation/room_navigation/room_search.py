@@ -4,8 +4,11 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 
+import cv2
+import numpy as np
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import Point
 from nav2_msgs.action import ComputePathToPose, Spin
 from nav_msgs.msg import OccupancyGrid
 from rclpy.action import ActionClient
@@ -40,6 +43,23 @@ def parse_observation(result):
     return Observation(status, (left + right) / 2000)
 
 
+def inside_room(points, polygon):
+    """Check the path centreline, including sparse segments across concave boundaries."""
+    if not np.isfinite(points).all():
+        return False
+    previous = points[0]
+    for point in points:
+        if cv2.pointPolygonTest(polygon, point, False) < 0:
+            return False
+        steps = math.ceil(math.dist(previous, point) / .02)
+        for i in range(1, steps):
+            sample = tuple(a + (b-a)*i/steps for a, b in zip(previous, point))
+            if cv2.pointPolygonTest(polygon, sample, False) < 0:
+                return False
+        previous = point
+    return True
+
+
 class HardwareDispatcher(RoomDispatcher):
     def __init__(self):
         super().__init__(any_object=True)
@@ -53,6 +73,7 @@ class HardwareDispatcher(RoomDispatcher):
 
         self.multi_search = self.declare_parameter('room_search', False).value
         self.grid = None
+        self.checked_path = []
         if self.multi_search:
             qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             self.create_subscription(OccupancyGrid, '/map', self.on_map, qos)
@@ -62,7 +83,7 @@ class HardwareDispatcher(RoomDispatcher):
     def on_map(self, msg):
         self.grid = msg
 
-    def path_available(self, pose):
+    def path_available(self, pose, boundary):
         self.check_cancel()
         if not self.planner.wait_for_server(timeout_sec=2):
             raise RuntimeError('ComputePathToPose недоступен')
@@ -72,16 +93,33 @@ class HardwareDispatcher(RoomDispatcher):
             raise RuntimeError('Nav2 отклонил проверку пути')
         reply = self.action_result(handle, 15)
         codes = ComputePathToPose.Result
-        if reply.result.error_code in (codes.NO_VALID_PATH, codes.GOAL_OCCUPIED,
-                                       codes.GOAL_OUTSIDE_MAP):
+        reasons = {codes.NO_VALID_PATH: 'глобальный планировщик не нашёл путь',
+                   codes.GOAL_OCCUPIED: 'цель занята',
+                   codes.GOAL_OUTSIDE_MAP: 'цель за пределами карты'}
+        if reply.result.error_code in reasons:
+            self.path_reason = f'{reasons[reply.result.error_code]} (код {reply.result.error_code})'
             return False
         if reply.status != GoalStatus.STATUS_SUCCEEDED or reply.result.error_code:
             raise RuntimeError(f'Проверка пути прервана, Nav2 {reply.result.error_code}')
-        path = reply.result.path.poses
-        if not path:
+        path = reply.result.path
+        if not path.poses:
+            self.path_reason = 'пустой путь'
             return False
-        end = path[-1].pose.position
-        return math.hypot(end.x - pose[0], end.y - pose[1]) <= 0.25
+        if path.header.frame_id != 'map':
+            raise RuntimeError(f'Ожидался путь в map, получен {path.header.frame_id!r}')
+        points = [(p.pose.position.x, p.pose.position.y) for p in path.poses]
+        distance = math.dist(points[-1], pose[:2])
+        polygon = np.asarray(boundary, dtype=np.float32)
+        problems = []
+        if distance > .25:
+            problems.append(f'конец пути в {distance:.2f} м от цели при допуске 0.25 м')
+        if not inside_room(points, polygon):
+            problems.append('путь выходит за границы комнаты')
+        if problems:
+            self.path_reason = ', '.join(problems)
+            return False
+        self.checked_path = points
+        return True
 
     def show_progress(self, room, views, states):
         clear = Marker(action=Marker.DELETEALL)
@@ -92,6 +130,14 @@ class HardwareDispatcher(RoomDispatcher):
         for marker in markers[1:]:
             state = states[(marker.id - 1) // 2]
             marker.color.r, marker.color.g, marker.color.b = colors[state]
+        if self.checked_path:
+            route = Marker(ns='checked_path', type=Marker.LINE_STRIP)
+            route.header.frame_id = 'map'
+            route.pose.orientation.w = 1.0
+            route.scale.x = .035
+            route.color.r, route.color.g, route.color.a = 1., .65, 1.
+            route.points = [Point(x=x, y=y, z=.05) for x, y in self.checked_path]
+            markers.append(route)
         self.progress.publish(MarkerArray(markers=[clear, *markers]))
 
     def turn(self, angle):
@@ -156,25 +202,43 @@ class HardwareDispatcher(RoomDispatcher):
 
     def search_positions(self, mission, arrival, views, states):
         room = mission.room
+        skipped = {}
         inconclusive = False
-        for index, view in enumerate(views):
+        # Retry a skipped viewpoint only after visiting another position.
+        order = list(range(len(views)))
+        for index in order:
+            if states[index] == 'skipped' and 'visited' not in states[index+1:]:
+                continue
+            retry = states[index] == 'skipped'
+            view = views[index]
             self.check_cancel()
             name = 'arrival' if index == 0 else f'view_{index+1}'
             pose = arrival if index == 0 else (view.x, view.y, view.yaw)
             states[index] = 'active'
             self.show_progress(room, views, states)
-            self.get_logger().info(f'Поиск {room}: позиция {index+1}/{len(views)}')
-            if index and not self.path_available(pose):
+            phase = 'Повтор проверки' if retry else 'Проверка пути'
+            self.stage(f'{phase} {room}: позиция {index+1}/{len(views)}')
+            self.path_reason = 'путь недоступен при выполнении'
+            if index and not self.path_available(pose, self.rooms[room]['boundary']):
                 error = f'UNREACHABLE {room}/{name}'
             else:
-                error = self.navigate(room, name, pose, behavior_tree=self.search_tree)
+                if self.checked_path:
+                    self.show_progress(room, views, states)
+                try:
+                    error = self.navigate(room, name, pose, behavior_tree=self.search_tree)
+                finally:
+                    self.checked_path = []
+                    self.show_progress(room, views, states)
             if error:
                 if not error.startswith('UNREACHABLE '):
                     return error
-                self.get_logger().warning(error)
                 states[index] = 'skipped'
-                inconclusive = True
+                skipped[index] = self.path_reason
+                self.stage(f'{room}/{name} ({view.x:.2f}, {view.y:.2f}): {self.path_reason}')
+                if index and not retry:
+                    order.append(index)
             else:
+                skipped.pop(index, None)
                 result = self.scan(mission, name)
                 status = result.split()[0]
                 if status not in ('NOT_FOUND', 'INCONCLUSIVE', 'FOUND'):
@@ -186,10 +250,13 @@ class HardwareDispatcher(RoomDispatcher):
                     return result
             self.show_progress(room, views, states)
         visited = states.count('visited')
+        status = 'INCONCLUSIVE' if inconclusive or skipped else 'NOT_FOUND'
         if not visited:
-            return f'UNREACHABLE {room}'
-        status = 'INCONCLUSIVE' if inconclusive else 'NOT_FOUND'
-        return f'{status} {room}: {mission.target}, осмотрено позиций: {visited}/{len(views)}'
+            status = 'UNREACHABLE'
+        summary = f'{status} {room}: {mission.target}, осмотрено позиций: {visited}/{len(views)}'
+        for index, reason in skipped.items():
+            summary += f' | №{index+1} {reason}'
+        return summary
 
     def scan(self, mission, name):
         room = mission.room
@@ -197,14 +264,17 @@ class HardwareDispatcher(RoomDispatcher):
         offset = 0.0
         inconclusive = False
         for sector in range(self.views):
+            direction = f'{room}/{name}, направление {sector+1}/{self.views}'
             if sector:
                 # Resume at the next planned heading after any framing turns.
+                self.stage(f'{direction}: поворот')
                 self.turn(step - offset)
             offset = 0.0
             best = None
             best_error = math.inf
             for attempt in range(3):
                 try:
+                    self.stage(f'{direction}: ожидание снимка')
                     frame = self.camera.capture()
                 except TimeoutError as exc:
                     self.check_cancel()
@@ -213,6 +283,7 @@ class HardwareDispatcher(RoomDispatcher):
                 pose = self.camera.map_pose(frame)
                 self.check_cancel()
                 try:
+                    self.stage(f'{direction}: анализ кадра VLM')
                     observation = self.model_call(self.inspect, frame, mission.target)
                 except OSError as exc:
                     return f'MODEL_ERROR {room}/{name}: {exc}'
@@ -227,6 +298,7 @@ class HardwareDispatcher(RoomDispatcher):
                     break
                 # Positive yaw turns a forward-facing camera toward its left edge.
                 angle = math.copysign(min(step / 2, math.radians(20)) / (attempt + 1), error_x)
+                self.stage(f'{direction}: центрирование')
                 self.turn(angle)
                 offset += angle
             if best is not None:

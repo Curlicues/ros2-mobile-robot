@@ -64,7 +64,8 @@ def generate_launch_description():
         package='tf2_ros',
         executable='static_transform_publisher',
         name='base_to_ldlidar_tf',
-        arguments=['0.02', '0.0', '0.14', '-1.57', '0.0', '0.0', 'base_link', 'ldlidar_base'],
+        # Начало base_link — середина ведущей оси. Лидар на 20 мм позади неё.
+        arguments=['-0.02', '0.0', '0.14', '-1.57', '0.0', '0.0', 'base_link', 'ldlidar_base'],
         parameters=[{'use_sim_time': False}],
         condition=IfCondition(ldlidar_on)
     )

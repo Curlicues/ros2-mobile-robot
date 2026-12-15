@@ -8,13 +8,15 @@ from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
-from nav2_msgs.action import ComputePathToPose, NavigateToPose
+from nav2_msgs.action import ComputePathToPose, FollowPath, NavigateToPose
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 import yaml
 
+from .navigation_guard import NavigationGuard
 from .room_intent import parse_mission
 
 
@@ -65,12 +67,22 @@ class RoomDispatcher(Node):
         self.active_goal = None
         self.command = None
         self.busy = False
+        self.guard = NavigationGuard(self) if any_object else None
+        status_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.status_pub = self.create_publisher(String, '/mission/status', status_qos)
         self.result = self.create_publisher(String, '/mission/result', 10)
         self.create_subscription(String, '/mission/command', self.on_command, 10)
         self.client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
 
+    def stage(self, text):
+        self.get_logger().info(text)
+        self.status_pub.publish(String(data=text))
+
     def report(self, text):
-        self.get_logger().info('RESULT ' + text)
+        if text.startswith('BUSY'):
+            self.get_logger().info(text)
+        else:
+            self.stage('RESULT ' + text)
         self.result.publish(String(data=text))
 
     def on_command(self, message):
@@ -155,20 +167,41 @@ class RoomDispatcher(Node):
             self.active_goal = None
 
     def navigate(self, room, name, pose_values, *, behavior_tree=None):
-        self.check_cancel()
+        location = f'{room}/{name}'
         goal = NavigateToPose.Goal()
         goal.behavior_tree = self.tree if behavior_tree is None else behavior_tree
-        goal.pose = self.goal_pose(pose_values)
-        self.get_logger().info(f'Visiting {room}/{name}')
-        handle = self.wait(self.client.send_goal_async(goal), 10)
-        if not handle.accepted:
-            return f'ERROR {room}/{name}: Nav2 rejected the goal'
-        reply = self.action_result(handle, 180)
-        if reply.status != GoalStatus.STATUS_SUCCEEDED:
-            if reply.result.error_code == ComputePathToPose.Result.NO_VALID_PATH:
-                return f'UNREACHABLE {room}/{name}'
-            return f'ERROR {room}/{name}: Nav2 {reply.result.error_code} {reply.result.error_msg}'
-        return None
+        for attempt in range(2):
+            self.check_cancel()
+            goal.pose = self.goal_pose(pose_values)
+            self.stage(f'Переезд {location}' if not attempt else f'Повтор переезда {location}')
+            handle = self.wait(self.client.send_goal_async(goal), 10)
+            if not handle.accepted:
+                return f'ERROR {location}: Nav2 отклонил цель'
+            try:
+                reply = self.action_result(handle, 180)
+            except (MissionCanceled, TimeoutError, RuntimeError):
+                if self.guard:
+                    self.guard.stop_after_failure(handle)
+                raise
+            if reply.status == GoalStatus.STATUS_SUCCEEDED:
+                return None
+
+            code = reply.result.error_code
+            reason = reply.result.error_msg or 'Nav2 прервал навигацию без описания причины'
+            if code:
+                reason = f'{reason} (код {code})'
+            self.stage(f'{location}: {reason}. Проверяю остановку')
+            canceled_path = self.guard and self.guard.stop_after_failure(handle)
+            if canceled_path:
+                reason += '. Незавершённый FollowPath отменён'
+            self.check_cancel()
+            if code == ComputePathToPose.Result.NO_VALID_PATH:
+                return f'UNREACHABLE {location}'
+            transient = code in (ComputePathToPose.Result.TIMEOUT,
+                                 FollowPath.Result.CONTROLLER_TIMED_OUT)
+            retryable = transient or (code == 0 and canceled_path)
+            if attempt or not self.guard or reply.status != GoalStatus.STATUS_ABORTED or not retryable:
+                return f'ERROR {location}: {reason}'
 
     def visit_room(self, room, task):
         poses = self.rooms[room]['viewpoints']
@@ -197,7 +230,7 @@ class RoomDispatcher(Node):
                 text, self.command = self.command, None
             self.busy = True
             self.cancel_requested = False
-            self.get_logger().info(f'Command: {text}')
+            self.stage(f'Обработка команды: {text}')
             try:
                 mission = self.model_call(
                     parse_mission, text, self.rooms, self.previous, self.mode, self.model_url,

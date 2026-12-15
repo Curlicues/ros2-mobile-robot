@@ -52,6 +52,7 @@ def make_dispatcher():
     node = Mock()
     node.rooms = ROOMS
     node.multi_search = False
+    node.checked_path = []
     node.scan = HardwareDispatcher.scan.__get__(node)
     node.search_positions = HardwareDispatcher.search_positions.__get__(node)
     node.model_call.side_effect = lambda function, *args: function(*args)
@@ -222,10 +223,12 @@ def test_preflight_checks_path_endpoint(end_x, expected):
     end = PoseStamped()
     end.pose.position.x = end_x
     result = ComputePathToPose.Result()
+    result.path.header.frame_id = 'map'
     result.path.poses = [end]
     node.action_result.return_value = SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
                                                       result=result)
-    assert HardwareDispatcher.path_available(node, [1., 0., 0.]) is expected
+    boundary = [[0, -1], [2, -1], [2, 1], [0, 1]]
+    assert HardwareDispatcher.path_available(node, [1., 0., 0.], boundary) is expected
     assert not node.planner.send_goal_async.call_args.args[0].use_start
 
 
@@ -252,3 +255,53 @@ def test_snapshot_flat_name_and_duplicate_timestamp(tmp_path):
         path = RoomCamera.save(camera, frame, None, goal='../красный мяч', room='bedroom')
         assert path == tmp_path / (name + suffix) / 'image.jpg'
         assert (path.parent / 'pose.yaml').is_file()
+
+
+def test_recheck_skipped_view_after_relocation():
+    from room_navigation.viewpoints import View
+    node = multi_dispatcher()
+    node.path_available.side_effect = [False, True, True]
+    node.inspect.return_value = Observation('absent')
+    views = [View(x, 0., 0.) for x in range(3)]
+    result = HardwareDispatcher.search_positions(node, TARGET, [0, 0, 0], views, ['pending']*3)
+    assert result.startswith('NOT_FOUND')
+    assert [call.args[1] for call in node.navigate.call_args_list] == [
+        'arrival', 'view_3', 'view_2']
+
+
+def test_rejected_detour_never_sent_to_navigation():
+    from action_msgs.msg import GoalStatus
+    from geometry_msgs.msg import PoseStamped
+    from nav2_msgs.action import ComputePathToPose
+    from room_navigation.viewpoints import View
+    node = multi_dispatcher()
+    node.path_available = HardwareDispatcher.path_available.__get__(node)
+    node.goal_pose.return_value = PoseStamped()
+    node.inspect.return_value = Observation('absent')
+    result = ComputePathToPose.Result()
+    result.path.header.frame_id = 'map'
+    for x, y in [(1., 2.), (-.5, 2.), (3., 2.)]:
+        pose = PoseStamped()
+        pose.pose.position.x, pose.pose.position.y = x, y
+        result.path.poses.append(pose)
+    node.action_result.return_value = SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
+                                                      result=result)
+    views = [View(1., 2., 0.), View(3., 2., 0.)]
+    summary = node.search_positions(TARGET, [1., 2., 0.], views, ['pending']*2)
+    assert '№2 путь выходит за границы комнаты' in summary
+    node.navigate.assert_called_once()
+    assert not node.checked_path
+
+
+def test_checked_route_only_visible_during_navigation():
+    from room_navigation.viewpoints import View
+    node = multi_dispatcher()
+    views = [View(1., 2., 0.), View(3., 2., 0.)]
+    node.checked_path = [(1., 2.), (3., 2.)]
+    HardwareDispatcher.show_progress(node, 'bedroom', views, ['visited', 'active'])
+    route = node.progress.publish.call_args.args[0].markers[-1]
+    assert route.ns == 'checked_path'
+    assert len(route.points) == 2
+    node.checked_path = []
+    HardwareDispatcher.show_progress(node, 'bedroom', views, ['visited', 'visited'])
+    assert all(m.ns != 'checked_path' for m in node.progress.publish.call_args.args[0].markers)
