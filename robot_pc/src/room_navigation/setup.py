@@ -13,6 +13,7 @@ setup(
     extras_require={'test': ['pytest']},
     entry_points={'console_scripts': [
         'room_dispatcher = room_navigation.dispatcher:main',
+        'room_preview = room_navigation.preview:main',
         'room_snapshot = room_navigation.snapshot:main',
     ]},
 )

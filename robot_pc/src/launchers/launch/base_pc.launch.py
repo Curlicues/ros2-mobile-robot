@@ -76,6 +76,13 @@ def generate_launch_description():
                      for key in ('rooms_file', 'interpreter', 'model_url', 'model_name')}],
     )
 
+    room_preview = Node(
+        package='room_navigation', executable='room_preview', output='screen',
+        condition=IfCondition(LaunchConfiguration('room_preview')),
+        parameters=[{'rooms_file': ParameterValue(LaunchConfiguration('rooms_file'),
+                                                  value_type=str)}],
+    )
+
     laya_node = Node(
         package='laya_control', executable='laya_control', output='screen',
         condition=IfCondition(LaunchConfiguration('laya')),
@@ -115,6 +122,9 @@ def generate_launch_description():
         slam_launch,
         slam_localization,
         navigation,
+        DeclareLaunchArgument('room_preview', default_value='false',
+                              description='Show room search viewpoints on the map'),
+        room_preview,
         room_dispatcher,
         rviz_node,
     ])
