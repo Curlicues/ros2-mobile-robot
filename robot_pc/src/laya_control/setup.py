@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'laya_control = laya_control.laya_node:main',
             'floor_observer = laya_control.floor_observer:main',
+            'floor_motion_check = laya_control.floor_motion_check:main',
             'floor_velocity_preview = laya_control.floor_velocity_preview:main',
         ],
     },

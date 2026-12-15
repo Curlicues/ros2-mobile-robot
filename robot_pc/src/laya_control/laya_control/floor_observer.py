@@ -30,7 +30,7 @@ def contact_scale(points, shape):
     return float(np.min(np.where(core, forward_scale, np.maximum(0.5, forward_scale))))
 
 
-def locate(frame, *, speed_scales=None):
+def locate(frame, *, speed_scales=None, hit_contours=None):
     """Compare the lower scene to the visible floor at the foot of the image."""
     h, w = frame.shape[:2]
     # Visible corridor on the operator's 320x240 reference image. Both side
@@ -87,6 +87,8 @@ def locate(frame, *, speed_scales=None):
         hit = len(inside) >= max(2, round(.02*w))
         if hit and speed_scales is not None:
             speed_scales.append(contact_scale(inside, frame.shape))
+        if hit and hit_contours is not None:
+            hit_contours.append(contour)
         point = max(inside if hit else edge, key=lambda pt: pt[1])
         contacts.append((hit, point, (x, y, width, height)))
     return polygon, contacts
