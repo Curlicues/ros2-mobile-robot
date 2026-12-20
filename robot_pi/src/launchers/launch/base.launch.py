@@ -43,12 +43,17 @@ def generate_launch_description():
         parameters=[{'use_sim_time': False}]
     )
     cam_arg = DeclareLaunchArgument('cam', default_value='true')
+    camera_scale = DeclareLaunchArgument(
+        'camera_scale', default_value='0.5', choices=['0.5', '1.0'],
+        description='JPEG stream scale: 0.5 for 320x240, 1.0 for 640x480 recording',
+    )
     cam_on = LaunchConfiguration('cam')
     cam_node = Node(
         package='usb_cam_publisher',
         executable='camera_node',
         name='camera_node',
-        parameters=[{'width': 640, 'height': 480, 'publish_raw': False, 'target_fps': 15.0}],
+        parameters=[{'width': 640, 'height': 480, 'publish_raw': False, 'target_fps': 15.0,
+                     'scale': LaunchConfiguration('camera_scale')}],
         output='log',
         condition=IfCondition(cam_on)
     )
@@ -77,6 +82,7 @@ def generate_launch_description():
         included_launch,
         driver_node,
         cam_arg,
+        camera_scale,
         cam_node,
         lidar_tf
         # lidar_scan_node

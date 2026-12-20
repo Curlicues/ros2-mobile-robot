@@ -94,6 +94,24 @@ def locate(frame, *, speed_scales=None, hit_contours=None):
     return polygon, contacts
 
 
+def draw_overlay(frame, polygon, contacts, scale):
+    """Draw detections in camera pixels, retaining the original image detail."""
+    thickness = max(1, round(scale))
+    cyan = (255, 220, 0)
+    outline = np.rint(polygon * scale).astype(np.int32)
+    cv2.polylines(frame, [outline], True, cyan, thickness, cv2.LINE_AA)
+    right_x, right_y = map(int, outline[2])
+    cv2.putText(frame, '~60 cm', (right_x, right_y - round(4 * scale)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.4 * scale, cyan, thickness, cv2.LINE_AA)
+    for hit, (px, py), (x, y, w, h) in contacts:
+        color = (0, 0, 255) if hit else (0, 200, 255)
+        start = (round(x * scale), round(y * scale))
+        end = (round((x + w) * scale) - 1, round((y + h) * scale) - 1)
+        cv2.rectangle(frame, start, end, color, thickness, cv2.LINE_AA)
+        cv2.circle(frame, (round(px * scale), round(py * scale)),
+                   round(4 * scale), color, -1, cv2.LINE_AA)
+
+
 class StopPreview:
     """Preview a forward stop immediately and release after three fresh clear frames."""
 
@@ -194,21 +212,19 @@ class FloorObserver(Node):
         if frame is None:
             self.report(DiagnosticStatus.ERROR, 'invalid_image')
             return
+        # Keep the calibrated filter sizes for the Pi's full-resolution 4:3 stream.
+        height, width = frame.shape[:2]
+        analysis = frame
+        if width > 320 and width * 3 == height * 4:
+            analysis = cv2.resize(frame, (320, 240), interpolation=cv2.INTER_AREA)
         scales = []
-        polygon, contacts = locate(frame, speed_scales=scales)
+        polygon, contacts = locate(analysis, speed_scales=scales)
         self.speed_scale = min(scales, default=1.0)
         blocked = any(hit for hit, _, _ in contacts)
         self.frame_detection = 'blocked' if blocked else 'clear'
         level = DiagnosticStatus.WARN if blocked else DiagnosticStatus.OK
         self.report(level, self.frame_detection)
-        cv2.polylines(frame, [polygon], True, (255, 220, 0), 1)
-        right_x, right_y = map(int, polygon[2])
-        cv2.putText(frame, '~60 cm', (right_x, right_y-4), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.4, (255, 220, 0), 1, cv2.LINE_AA)
-        for hit, point, (x, y, w, h) in contacts:
-            color = (0, 0, 255) if hit else (0, 200, 255)
-            cv2.rectangle(frame, (x, y), (x+w-1, y+h-1), color, 1)
-            cv2.circle(frame, point, 4, color, -1)
+        draw_overlay(frame, polygon, contacts, width / analysis.shape[1])
         ok, data = cv2.imencode('.jpg', frame)
         if ok:
             overlay = CompressedImage(header=msg.header, format='jpeg', data=data.tobytes())

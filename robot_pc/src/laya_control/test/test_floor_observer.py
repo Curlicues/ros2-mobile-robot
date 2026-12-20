@@ -121,6 +121,37 @@ def test_status_sequence_on_camera_loss_and_recovery():
     verify('blocked', DiagnosticStatus.WARN)
 
 
+def test_recording_keeps_camera_detail_and_scales_markers():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import cv2
+    from laya_control.floor_observer import FloorObserver
+    from sensor_msgs.msg import CompressedImage
+
+    node = SimpleNamespace(last_header=None, pub=Mock(), report=Mock())
+    frame = np.full((480, 640, 3), 165, np.uint8)
+    frame[268:350, 260:380] = 30
+    # These alternating columns disappear if the analysis image is enlarged for display.
+    frame[40:80, 40:80:2] = 0
+    frame[40:80, 41:80:2] = 255
+    msg = CompressedImage(format='jpeg', data=cv2.imencode('.jpg', frame)[1].tobytes())
+    msg.header.frame_id = 'camera'
+    msg.header.stamp.sec = 10
+    FloorObserver.on_image(node, msg)
+    overlay = node.pub.publish.call_args.args[0]
+    assert overlay.header == msg.header
+    assert node.frame_detection == 'blocked'
+    image = cv2.imdecode(np.frombuffer(overlay.data, np.uint8), cv2.IMREAD_COLOR)
+    assert image.shape == frame.shape
+    assert image[48:72, 48:72].std() > 100
+    # Allow for edge blur during detection and JPEG colour subsampling.
+    left = image[300, 256:265].astype(int)
+    far = image[236:245, 340].astype(int)
+    assert (left[:, 2] - left[:, 0]).max() > 120  # Red obstacle box.
+    assert (far[:, 0] - far[:, 2]).max() > 100  # Cyan corridor.
+
+
 def test_stop_preview_requires_distinct_recent_clear_frames():
     preview = StopPreview()
     states = [('clear', 1), ('clear', 1), ('clear', 2), ('clear', 3), ('blocked', 4),
