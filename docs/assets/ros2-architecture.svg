@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="930" viewBox="0 0 1500 930" role="img" aria-labelledby="title description">
+  <title id="title">Связь робота и ПК через ROS 2 при поиске предмета</title>
+  <desc id="description">На Raspberry Pi 5 работают узлы камеры, лидара и драйвер робота. На ПК диспетчер запрашивает снимок, обращается к Qwen3-VL и передаёт цель в Nav2. SLAM Toolbox и Nav2 получают сканы лидара. Драйвер передаёт одометрию, принимает команды скорости и обменивается данными с ESP32.</desc>
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffe249"/>
+      <stop offset="1" stop-color="#f2ca00"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="17" markerHeight="15" refX="16" refY="7.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 17 7.5 0 15Z" fill="#303030"/>
+    </marker>
+    <marker id="back" markerWidth="17" markerHeight="15" refX="1" refY="7.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M17 0 0 7.5 17 15Z" fill="#303030"/>
+    </marker>
+  </defs>
+  <rect width="1500" height="930" fill="white"/>
+  <g fill="none" stroke="#737373" stroke-width="2.5" stroke-dasharray="17 11">
+    <rect x="231" y="77" width="330" height="836"/>
+    <rect x="919" y="77" width="567" height="836"/>
+  </g>
+  <g font-family="Liberation Sans, Arial, sans-serif" text-anchor="middle" fill="#111">
+    <g font-size="44" font-weight="bold">
+      <text x="396" y="51">Raspberry Pi 5</text>
+      <text x="1202" y="51">ПК</text>
+    </g>
+    <text x="740" y="51" font-size="40">ROS 2</text>
+    <g fill="url(#gold)" stroke="#443b10" stroke-width="2">
+      <rect x="9" y="166" width="177" height="98"/>
+      <rect x="9" y="447" width="177" height="98"/>
+      <rect x="9" y="728" width="177" height="98"/>
+      <circle cx="396" cy="215" r="112"/>
+      <circle cx="396" cy="496" r="112"/>
+      <circle cx="396" cy="777" r="112"/>
+      <circle cx="1090" cy="215" r="112"/>
+      <circle cx="1090" cy="496" r="112"/>
+      <circle cx="1090" cy="777" r="112"/>
+      <rect x="1262" y="166" width="198" height="98"/>
+    </g>
+    <g font-size="37">
+      <text x="97" y="227">Камера</text>
+      <text x="97" y="508">Лидар</text>
+      <text x="97" y="789">ESP32</text>
+      <text x="396" y="207">Узел<tspan x="396" dy="42">камеры</tspan></text>
+      <text x="396" y="488">Узел<tspan x="396" dy="42">лидара</tspan></text>
+      <text x="396" y="769">Драйвер<tspan x="396" dy="42">робота</tspan></text>
+      <text x="1090" y="226" font-size="34">Диспетчер</text>
+      <text x="1090" y="488">SLAM<tspan x="1090" dy="42">Toolbox</tspan></text>
+      <text x="1090" y="791" font-weight="bold" font-size="44">Nav2</text>
+      <text x="1361" y="227" font-size="35">Qwen3-VL</text>
+    </g>
+    <g stroke="#303030" stroke-width="3.5" fill="none" marker-end="url(#arrow)">
+      <path d="M187 215H282"/>
+      <path d="M187 496H282"/>
+      <path d="M188 777H282" marker-start="url(#back)"/>
+      <path d="M1204 215H1260" marker-start="url(#back)"/>
+      <path d="M1169 295H1361V777H1204"/>
+      <path d="M1090 609V663"/>
+      <path d="M982 181H505"/>
+      <path d="M503 249H981"/>
+      <path d="M509 496H976"/>
+      <path d="M949 496V640L1011 695"/>
+      <path d="M503 743H981"/>
+      <path d="M982 811H505"/>
+    </g>
+    <circle cx="949" cy="496" r="6" fill="#303030"/>
+    <g font-size="35">
+      <text x="740" y="158">Запрос снимка</text>
+      <text x="740" y="227">/camera/capture</text>
+      <text x="740" y="296">Снимок JPEG</text>
+      <text x="740" y="471">Скан лидара</text>
+      <text x="740" y="542">/ldlidar_node/scan</text>
+      <text x="740" y="720">Одометрия</text>
+      <text x="740" y="789">/odom</text>
+      <text x="740" y="857" font-size="32">Скорость · /cmd_vel</text>
+      <text x="1153" y="648">/map</text>
+      <rect x="1266" y="449" width="190" height="94" fill="white"/>
+      <text x="1361" y="486">Цель<tspan x="1361" dy="40">поездки</tspan></text>
+    </g>
+  </g>
+</svg>

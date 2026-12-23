@@ -147,12 +147,16 @@ class RoomDispatcher(Node):
             self.check_cancel()
             return future.result()
 
-    def action_result(self, handle, timeout):
+    def action_result(self, handle, timeout, *, monitor_spin=False):
         self.active_goal = handle
         try:
             if self.cancel_requested:
                 handle.cancel_goal_async()
             result = handle.get_result_async()
+            if monitor_spin:
+                reply = self.guard.wait_spin_result(handle, result, timeout)
+                self.check_cancel()
+                return reply
             try:
                 reply = self.wait(result, timeout)
             except TimeoutError:

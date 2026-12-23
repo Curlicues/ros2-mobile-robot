@@ -1,4 +1,4 @@
-"""Reconcile a failed NavigateToPose with its lower-level controller action."""
+"""Monitor odometry during search turns and reconcile failed navigation goals."""
 import math
 import time
 
@@ -12,6 +12,7 @@ from rclpy.time import Time
 
 ACTIVE = (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING, GoalStatus.STATUS_CANCELING)
 TERMINAL = (GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED)
+SPIN_ODOM_TIMEOUT = 0.4  # ~8 encoder reports at 19 Hz, measured on the receiving PC.
 
 
 class NavigationGuard:
@@ -27,6 +28,7 @@ class NavigationGuard:
                                  self.on_navigation, qos_profile_action_status_default)
         self.anchor = None
         self.last_stamp = 0
+        self.last_received = None
         node.create_subscription(Odometry, '/odom', self.on_odom, 1)
 
     def on_paths(self, msg):
@@ -43,14 +45,59 @@ class NavigationGuard:
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         yaw = 2 * math.atan2(q.z, q.w)
         # Older firmware can report positions without wheel speed.
-        if (not all(math.isfinite(v) for v in (p.x, p.y, yaw, twist.linear.x, twist.angular.z))
-                or abs(twist.linear.x) > .005 or abs(twist.angular.z) > .03):
+        if not all(math.isfinite(v) for v in (p.x, p.y, q.z, q.w, twist.linear.x, twist.angular.z)):
+            self.anchor = None
+            return
+        if abs(twist.linear.x) > .005 or abs(twist.angular.z) > .03:
             self.anchor = None
         elif (self.anchor is None or stamp - self.last_stamp > 250_000_000
               or math.hypot(p.x-self.anchor[1], p.y-self.anchor[2]) > .003
               or abs(math.remainder(yaw-self.anchor[3], 2*math.pi)) > .015):
             self.anchor = stamp, p.x, p.y, yaw
         self.last_stamp = stamp
+        self.last_received = time.monotonic()
+
+    def spin_odom_fresh(self):
+        # WSL time can step backwards. Use elapsed local time for the dropout
+        # and a separate, looser header check to reject delayed DDS traffic.
+        if self.last_received is None or time.monotonic() - self.last_received >= SPIN_ODOM_TIMEOUT:
+            return False
+        age = self.node.get_clock().now().nanoseconds - self.last_stamp
+        return -100_000_000 <= age < 1_000_000_000
+
+    def require_spin_odom(self):
+        """Require advancing feedback before sending a Spin goal."""
+        baseline = self.last_stamp
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            self.node.check_cancel()
+            if self.last_stamp > baseline and self.spin_odom_fresh():
+                return
+            rclpy.spin_once(self.node, timeout_sec=.05)
+        raise RuntimeError('Поворот не начат, нет свежей одометрии /odom')
+
+    def wait_spin_result(self, handle, result, timeout):
+        """Cancel only this Spin goal on data loss. Await a terminal response."""
+        deadline = time.monotonic() + timeout
+        while not result.done():
+            if self.node.cancel_requested:
+                # The operator's stop callback already requested cancellation.
+                return self.node.wait(result, 2)
+            fresh = self.spin_odom_fresh()
+            if not fresh or time.monotonic() >= deadline:
+                reason = ('Потеря одометрии /odom' if not fresh
+                          else 'Истекло время ожидания Spin')
+                handle.cancel_goal_async()
+                self.node.stage(f'{reason}, отменяю поворот')
+                try:
+                    reply = self.node.wait(result, 2)
+                except TimeoutError as exc:
+                    raise TimeoutError(f'{reason}, завершение Spin не подтверждено') from exc
+                if reply.status not in TERMINAL:
+                    raise TimeoutError(f'{reason}, завершение Spin не подтверждено')
+                raise RuntimeError(f'{reason}, поиск прерван')
+            rclpy.spin_once(self.node, timeout_sec=.05)
+        return result.result()
 
     def cancel_path(self, status):
         self.node.stage('Отмена незавершённого FollowPath')

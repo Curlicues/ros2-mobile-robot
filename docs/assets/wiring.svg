@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="1080" viewBox="0 0 1920 1080">
+<title>Электроника мобильного робота</title>
+<desc>Структурная схема. Камера, лидар и ESP32-S3 получают питание и обмениваются данными через USB-порты Raspberry Pi 5. Драйвер TB6612 управляет двумя моторами. Преобразователь 3.3 V питает логику драйвера и оба энкодера. До выключателя питание подаётся на понижающую плату Raspberry Pi, после него — на VM и вход DC–DC.</desc>
+<defs>
+<style>
+text {font-family:Lato,Arial,sans-serif; font-size:29px; font-weight:800;fill:#000000;text-anchor:middle}
+.small {font-size:23px;font-weight:600;fill:#000000}
+.signal {font-weight:600}
+.short {font-size:20px}
+.w {fill:none;stroke-width:5;stroke-linecap:butt;stroke-linejoin:miter}
+.pow {stroke:#d92b39}.bus{stroke:#205aca}.enc{stroke:#008063}.ctl{stroke:#c76200}.mot{stroke:#7843bb}
+.pcb{stroke:#101924;stroke-width:2.4}
+.silk{stroke:#e3ebe9;stroke-width:1.6;fill:none}
+</style>
+<pattern id="pads" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r="4.3" fill="#ecc076"/><circle cx="6" cy="6" r="2.4" fill="#0b1621"/></pattern>
+<pattern id="contacts" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="3" height="6" fill="#b9c9cd"/></pattern>
+<pattern id="smd" width="12" height="10" patternUnits="userSpaceOnUse"><rect width="9" height="5" fill="#ebdcc1"/><rect x="2" width="5" height="5" fill="#a4824d"/></pattern>
+<pattern id="rubber" width="94" height="25" patternUnits="userSpaceOnUse"><path d="M1 1L41 10V24L1 15ZM93 1L53 10V24L93 15Z" fill="#303c4a"/><path d="M1 1L41 10M93 1L53 10" stroke="#667078" stroke-width="2"/></pattern>
+<pattern id="mos" width="24" height="29" patternUnits="userSpaceOnUse"><path fill="#8b9fad" d="M1 0h19v26H1z"/><path fill="#161f2a" d="M0 5h21v18H0z"/><path stroke="#e0e7eb" stroke-width="2" d="M4 23v5m6-5v5m6-5v5"/></pattern>
+<g id="hole"><circle r="7" fill="#ffc260"/><circle r="4.5" fill="#fff"/></g>
+<g id="lens">
+ <circle r="45" fill="#151e2b" stroke="#070e17" stroke-width="4"/><circle r="39" fill="#070e17" stroke="#728194" stroke-width="2"/>
+ <circle r="31" fill="#254069" stroke="#364f68" stroke-width="3"/><circle r="24" fill="#071729"/>
+ <path d="M-20 1A20 20 0 0 1 11-17L4-8A9 9 0 0 0-9 1Z" fill="#447bc3"/><circle cx="-11" cy="-12" r="6" fill="#cce4ff"/><circle cx="10" cy="9" r="4" fill="#4761bd"/>
+</g>
+<g id="cam">
+ <path d="M-49 37h98l16 31H-65Z" fill="#18202c"/><path d="M-104-45H104l20 18v54l-20 18H-104l-20-18v-54Z" fill="#0d1521"/>
+ <path d="M-114-23l16-14H98l16 14Z" fill="#3c4653"/><path d="M-55-53H55V53H-55Z" fill="#c7d0d5" class="pcb"/>
+ <path d="M-47-51H47V-44H-47Z" fill="#fafbfc"/><circle cx="87" r="5" fill="#66dcb9"/><use xlink:href="#lens"/>
+ <path d="M-106-10h35m-35 10h35m-35 10h35" stroke="#4a5766" stroke-width="4"/>
+</g>
+<g id="laser">
+ <path d="M-110 8h220v46l-14 12H-96l-14-12Z" fill="#111a24"/><path d="M-120 44h240v13h-240Z" fill="#283746"/>
+ <rect x="-89" y="-35" width="178" height="65" fill="#090f17"/><ellipse cy="28" rx="89" ry="15" fill="#090f17"/>
+ <path d="M-89-17Q-1 7 89-17V8Q0 32-89 8Z" fill="#22364c"/><path d="M-62-6L-11 0" stroke="#99b7c9" stroke-width="3"/>
+ <ellipse cy="-35" rx="89" ry="19" fill="#364350" class="pcb"/><ellipse cy="-35" rx="65" ry="12" fill="#1e2836" class="pcb"/>
+ <path d="M-78-38q82-24 154-1" fill="none" stroke="#8995a2" stroke-width="2"/>
+ <circle cy="-34" r="5" fill="#5b6b7b"/>
+</g>
+<g id="pi">
+ <rect x="-121" y="-74" width="242" height="148" rx="7" fill="#08774d" class="pcb"/>
+ <use xlink:href="#hole" x="-110" y="-62"/><use xlink:href="#hole" x="110" y="-62"/><use xlink:href="#hole" x="-110" y="62"/><use xlink:href="#hole" x="110" y="62"/>
+ <path d="M-82-32h154m-151 6H49L80 5v31M-67-18h15v45l17 17H41m-91-6h110l19-19" fill="none" stroke="#66b48e" stroke-width="2"/>
+ <rect x="-91" y="-70" width="182" height="24" fill="#141a20"/><rect x="-90" y="-69" width="180" height="22" fill="url(#pads)"/>
+ <rect x="-50" y="-22" width="59" height="59" fill="#15222a"/><rect x="-44" y="-16" width="47" height="47" fill="#cbd3d9"/>
+ <path d="M-40-12H-2L-40 23Z" fill="#edf1f3"/><rect x="23" y="-28" width="43" height="32" fill="#101e25"/>
+ <rect x="26" y="12" width="34" height="26" fill="#141d28"/><rect x="-89" y="-30" width="27" height="69" fill="url(#smd)"/>
+ <path d="M-83 48h30v30h-30Zm45 6h25v22h-25ZM0 54h25v22H0Z" fill="#c3cdd5" class="pcb"/>
+ <path d="M72-42h54v32H72Zm0 36h54v30H72Zm0 34h54v24H72Z" fill="#c6d1d8" class="pcb"/>
+ <path d="M121-37v22m0 14v20m0 15v13" stroke="#273444" stroke-width="6"/><path d="M-120-36h18v71h-18Z" fill="#1c2b36"/>
+</g>
+<g id="battery">
+ <path d="M-141-77h282V77h-282Z" fill="#111923"/>
+ <path d="M-129-69h258v42h-258ZM-129-21h258v42h-258ZM-129 27h258v42h-258Z" fill="#ae4d91"/>
+ <path d="M-129-58h258M-129-10h258M-129 38h258" stroke="#ea9bc7" stroke-width="9"/>
+ <path d="M-129-30h258M-129 18h258M-129 66h258" stroke="#79285f" stroke-width="6"/>
+ <path d="M-94-60H94V60H-94Z" fill="#f3f5f6" class="pcb"/>
+ <rect x="-83" y="-57" width="166" height="57" fill="url(#mos)"/>
+ <rect x="-79" y="11" width="51" height="39" fill="url(#contacts)"/><rect x="-81" y="17" width="55" height="27" fill="#191f27"/>
+ <rect x="-12" y="10" width="96" height="40" fill="url(#smd)"/><path d="M-121-51h18m-9-9v18m215 92h18" stroke="#fff" stroke-width="4"/>
+</g>
+<g id="charger">
+ <rect x="-56" y="-35" width="112" height="70" fill="#006956" class="pcb"/>
+ <rect x="-64" y="-21" width="33" height="42" fill="#e1e7ea" class="pcb"/><rect x="-62" y="-16" width="7" height="32" fill="#101722"/>
+ <rect x="-24" y="-26" width="36" height="36" fill="#53636b" class="pcb"/><rect x="20" y="-26" width="21" height="30" fill="#0d1822"/>
+ <rect x="-21" y="15" width="60" height="12" fill="url(#smd)"/>
+</g>
+<g id="switch">
+ <rect x="-48" y="-40" width="96" height="80" fill="#111923"/><path d="M-36-30H36V30H-36Z" fill="#1f529d"/>
+ <path d="M-36-29H36V-18H-36Z" fill="#4585d3"/><path d="M-34 25H34" stroke="#123a7d" stroke-width="8"/>
+ <path d="M-15-9V9" stroke="white" stroke-width="3"/><circle cx="16" r="9" fill="none" stroke="white" stroke-width="3"/>
+</g>
+<g id="term">
+ <rect x="-18" y="-40" width="36" height="80" fill="#258dc8" class="pcb"/>
+ <circle cy="-19" r="11" fill="#d9e1eb" class="pcb"/><circle cy="19" r="11" fill="#d9e1eb" class="pcb"/>
+ <path d="M-6-25l12 12M-6 25l12-12" stroke="#1b3148" stroke-width="3"/>
+</g>
+<g id="dc">
+ <rect x="-137" y="-76" width="274" height="152" fill="#104888" class="pcb"/>
+ <use xlink:href="#hole" x="-123" y="-62"/><use xlink:href="#hole" x="123" y="-62"/><use xlink:href="#hole" x="-123" y="62"/><use xlink:href="#hole" x="123" y="62"/>
+ <use xlink:href="#term" x="-122"/><use xlink:href="#term" x="122"/>
+ <rect x="-91" y="-63" width="121" height="57" fill="#101721" class="pcb"/><text x="-30" y="-19" class="signal" style="fill:#ff5b50;font-size:40px">3.3</text>
+ <circle cx="-59" cy="33" r="24" fill="none" stroke="#7b3b20" stroke-width="16"/><circle cx="-59" cy="33" r="24" fill="none" stroke="#f59d43" stroke-dasharray="4 4" stroke-width="16"/>
+ <rect x="-7" y="7" width="55" height="54" fill="#a6b0bd"/><path d="M0 7v54M10 7v54M20 7v54M30 7v54M40 7v54" stroke="#eef3f8" stroke-width="5"/>
+ <circle cx="73" cy="-34" r="21" class="pcb" fill="#d1dce4"/><circle cx="79" cy="31" r="18" class="pcb" fill="#c6d1da"/>
+ <path d="M60-34h26m-13-13v26M68 31h22M79 20v22" stroke="#7b8d9f" stroke-width="2"/>
+</g>
+<g id="esp">
+ <rect x="-125" y="-70" width="250" height="140" fill="#162233" class="pcb"/>
+ <path d="M-120-66H120V-54H-120ZM-120 54H120V66H-120Z" fill="url(#pads)"/>
+ <path d="M-129-44h39v35h-39Zm0 53h39v35h-39Z" fill="#ccd6dc" class="pcb"/>
+ <path d="M-125-39v25m0 28v25" stroke="#131d28" stroke-width="5"/>
+ <rect x="-77" y="-41" width="40" height="34" fill="url(#smd)"/>
+ <rect x="-75" y="6" width="39" height="34" fill="#080d15" stroke="#58697a"/>
+ <rect x="-24" y="-45" width="15" height="90" fill="#ecf1f3"/><rect x="-14" y="-25" width="75" height="50" fill="#b87022"/>
+ <rect x="20" y="-45" width="86" height="90" fill="#c0cad1" class="pcb"/><path d="M24-40h76L24 36Z" fill="#e9eef2"/>
+ <use xlink:href="#lens" transform="translate(60 0) scale(.67)"/>
+</g>
+<g id="driver">
+ <rect x="-105" y="-70" width="210" height="140" fill="#c22633" class="pcb"/>
+ <path d="M-98-60h12V60h-12Zm184 0h12V60H86Z" fill="url(#pads)"/>
+ <path d="M-79-59H79V59H-79Z" class="silk"/>
+ <path d="M-79-40H79M-79 0H79M-79 40H79" stroke="#ea6570" stroke-width="3"/>
+ <rect x="-39" y="-46" width="78" height="92" fill="url(#contacts)"/><rect x="-43" y="-32" width="86" height="64" fill="#141b24" stroke="#03090e" stroke-width="2"/>
+ <circle cx="-33" cy="-23" r="3" fill="#98a1ac"/><path d="M-23-8H23M-23 0H10M-23 8H17" stroke="#647589" stroke-width="2"/>
+ <path d="M-72-45h19v12h-19Zm0 78h19v12h-19ZM53-45h19v12H53Zm0 78h19v12H53Z" fill="#e5c597" stroke="#f8f2e7" stroke-width="2"/>
+</g>
+<!-- Колесо и мотор. Правый узел зеркален левому. -->
+<g id="wheel">
+ <rect x="-8" y="-13" width="160" height="26" fill="#a5b1bf" class="pcb"/>
+ <rect x="119" y="-53" width="155" height="106" fill="#abb7c1" class="pcb"/>
+ <path d="M130-49h140v17H130ZM130-28h140v14H130Z" fill="#ecf2f4"/>
+ <path d="M133 27h137v21H133Z" fill="#697b8e"/>
+ <path d="M217-28h12v18h-12Zm19 0h12v18h-12Z" fill="#223244"/>
+ <rect x="109" y="-56" width="61" height="112" fill="#d29b33" class="pcb"/>
+ <path d="M115-42h50m-50 13h50m-50 13h50m-50 45h50m-50 13h50" stroke="#ffda79" stroke-width="7"/>
+ <rect x="263" y="-48" width="17" height="96" fill="#14202c"/>
+ <rect x="280" y="-51" width="18" height="102" fill="#00916d" class="pcb"/>
+ <rect x="297" y="-38" width="16" height="31" fill="#162332"/>
+ <rect x="297" y="7" width="16" height="31" fill="#162332"/>
+ <path d="M287-38v76" stroke="#f3c171" stroke-width="5" stroke-dasharray="6 7"/>
+ <path d="M-2-109H96L106-96V96L96 109H-2L-12 96V-96Z" fill="#0b131e" stroke="#05090c" stroke-width="3"/>
+ <rect x="0" y="-100" width="94" height="200" fill="url(#rubber)"/>
+ <path d="M-6-94V94M99-94V94" stroke="#444f5e" stroke-width="3"/>
+</g>
+<!-- Сигнальные линии зеркально отражены относительно оси плат. -->
+<g id="encoder-pair">
+ <path class="w enc" d="M898 487H520V804H452M898 499H537V820H452"/>
+</g>
+<g id="control-lines">
+ <path class="w ctl" d="M898 571H810V805H855M898 583H826V790H855M898 595H842V775H855"/>
+</g>
+</defs>
+<rect width="1920" height="1080" fill="#fff"/>
+<text x="58" y="68" style="font-size:50px;font-weight:900;text-anchor:start">Электроника робота</text>
+<g>
+ <path class="w pow" d="M707 51h42"/><text x="812" y="59" class="small">Питание</text>
+ <path class="w bus" d="M911 51h42"/><text x="1013" y="59" class="small">Данные</text>
+ <path class="w enc" d="M1103 51h42"/><text x="1218" y="59" class="small">Энкодеры</text>
+ <path class="w ctl" d="M1323 51h42"/><text x="1452" y="59" class="small">Управление</text>
+ <path class="w mot" d="M1567 51h42"/><text x="1739" y="59" class="small">Выходы на моторы</text>
+</g>
+<path d="M56 88H1864" stroke="#152336" stroke-width="2"/>
+<!-- Три USB-кабеля. Каждая пара обозначает питание и передачу данных. -->
+<text x="328" y="140">USB-камера</text><text x="960" y="150">Raspberry Pi 5</text><text x="1592" y="140">2D-лидар</text>
+<path class="w pow" d="M440 205H560V103H1143V212H1086M1086 228H1512"/>
+<path class="w bus" d="M440 216H571V114H1132V201H1086M1086 239H1512"/>
+<use xlink:href="#cam" x="328" y="231"/><use xlink:href="#pi" x="960" y="234"/><use xlink:href="#laser" x="1592" y="228"/>
+<text x="1048" y="328" class="signal short" style="fill:#205aca">USB</text>
+<!-- Питание Raspberry Pi до выключателя -->
+<path class="w pow" d="M486 385V275H548"/>
+<circle cx="486" cy="385" r="7" fill="#d92b39"/>
+<text x="613" y="341" style="font-size:21px">Понижающая плата</text>
+<text x="750" y="279" class="signal" style="fill:#bf1f30;font-size:25px">5 V</text>
+<g id="power-hat" transform="translate(548 253) scale(.83)">
+ <rect x="-4" y="-4" width="157" height="84" fill="#fff"/>
+ <rect width="149" height="76" rx="4" fill="#172c3a" class="pcb"/>
+ <rect x="-4" y="15" width="28" height="46" fill="#258dc8" class="pcb"/>
+ <circle cx="10" cy="27" r="7" fill="#d9e1eb"/><circle cx="10" cy="49" r="7" fill="#d9e1eb"/>
+ <path d="M5 27h10M5 49h10" stroke="#1b3148" stroke-width="2"/>
+ <rect x="34" y="9" width="45" height="43" fill="#586b76" class="pcb"/>
+ <rect x="88" y="12" width="31" height="36" fill="url(#contacts)"/>
+ <rect x="86" y="17" width="35" height="26" fill="#070e17"/>
+ <rect x="32" y="57" width="91" height="12" fill="url(#pads)"/>
+ <use xlink:href="#hole" x="137" y="12"/><use xlink:href="#hole" x="137" y="64"/>
+</g>
+<path class="w pow" d="M672 285H724V336H892V312"/>
+<!-- Нижняя пара USB Raspberry Pi соединена с верхним разъёмом ESP32-S3. -->
+<path class="w pow" d="M1086 266H1143V352H992V436"/>
+<path class="w bus" d="M1086 277H1132V341H981V436"/>
+<!-- После выключателя питание идёт на VM и левую клемму DC–DC. -->
+<path d="M710 385H1430V501H1452" stroke="#fff" stroke-width="15" fill="none"/>
+<path class="w pow" d="M328 450V385H1430V501H1452M156 520H205"/>
+<text x="328" y="365" class="signal" style="fill:#bf1f30;font-size:25px">12.6 V</text>
+<text x="1240" y="329" style="font-size:23px">Выключатель</text>
+<use xlink:href="#switch" transform="translate(1240 385) scale(.84)"/>
+<use xlink:href="#charger" x="103" y="520"/>
+<text x="103" y="590" style="font-size:23px"><tspan x="103">Зарядное</tspan><tspan x="103" dy="27">устройство</tspan></text>
+<use xlink:href="#battery" x="328" y="520"/>
+<text x="328" y="647">Аккумулятор и BMS</text>
+<use xlink:href="#dc" x="1592" y="520"/>
+<text x="1592" y="647">Преобразователь DC–DC</text>
+<path class="w pow" d="M1732 501H1832V1004H435V885M1485 1004V885M960 1004V902"/>
+<circle cx="1485" cy="1004" r="7" fill="#d92b39"/><circle cx="960" cy="1004" r="7" fill="#d92b39"/>
+<text x="1800" y="480" class="signal" style="fill:#bf1f30;font-size:25px">3.3 V</text>
+<text x="960" y="1049" class="small signal" style="fill:#bf1f30">3.3 V  ·  питание энкодеров и логики TB6612</text>
+<!-- Микроконтроллер и обратная связь -->
+<use xlink:href="#encoder-pair"/>
+<use xlink:href="#encoder-pair" transform="translate(1920 0) scale(-1 1)"/>
+<text x="680" y="463" class="signal short" style="fill:#007657">Энкодер A/B</text>
+<!-- VM подключён после выключателя. Пересечения с A/B без контакта. -->
+<path d="M1304 385V831H1065" stroke="#fff" fill="none" stroke-width="15"/>
+<path class="w pow" d="M1304 385V831H1065"/>
+<circle cx="1304" cy="385" r="7" fill="#d92b39"/>
+<text x="1228" y="619" class="small signal" style="fill:#bf1f30"><tspan x="1228">Питание</tspan><tspan x="1228" dy="27">моторов</tspan></text>
+<text x="1187" y="817" class="signal short" style="fill:#bf1f30">VM</text>
+<text x="1008" y="964" class="signal short" style="fill:#bf1f30">VCC</text>
+<use xlink:href="#control-lines"/>
+<use xlink:href="#control-lines" transform="translate(1920 0) scale(-1 1)"/>
+<use xlink:href="#esp" transform="translate(960 565) rotate(90)"/>
+<text x="1120" y="546">ESP32-S3</text>
+<text x="960" y="739" style="font-size:24px">TB6612</text>
+<text x="781" y="644" class="small signal" style="text-anchor:end;fill:#c76200">Направление, ШИМ</text>
+<path class="w mot" d="M855 850H459M855 866H459M1065 850H1461M1065 866H1461"/>
+<use xlink:href="#driver" x="960" y="835"/>
+<use xlink:href="#wheel" transform="translate(146 835)"/>
+<use xlink:href="#wheel" transform="translate(1774 835) scale(-1 1)"/>
+<text x="300" y="981" style="font-size:25px">Левое колесо</text>
+<text x="1620" y="981" style="font-size:25px">Правое колесо</text>
+</svg>

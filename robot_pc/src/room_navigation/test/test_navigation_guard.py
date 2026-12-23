@@ -96,3 +96,118 @@ def test_operator_cancel_never_retries():
         RoomDispatcher.navigate(node, 'bedroom', 'view_4', [1., 2., 0.])
     node.guard.stop_after_failure.assert_called_once()
     node.client.send_goal_async.assert_called_once()
+
+
+def odom_at(seconds):
+    msg = Odometry()
+    msg.header.stamp = Time(seconds=seconds).to_msg()
+    msg.pose.pose.orientation.w = 1.
+    return msg
+
+
+@pytest.mark.parametrize('stamp', [8., 10.5])
+def test_bad_header_time_prevents_spin(stamp):
+    from room_navigation.room_search import HardwareDispatcher
+    node, guard, _, _ = setup_guard()
+    node.guard = guard
+
+    def stale(*args, **kwargs):
+        guard.on_odom(odom_at(stamp))
+
+    with patch('room_navigation.navigation_guard.rclpy.spin_once', side_effect=stale), \
+            patch('room_navigation.navigation_guard.time.monotonic',
+                  side_effect=[0, .1, .2, .3, .4, 1.1]):
+        with pytest.raises(RuntimeError, match='Поворот не начат'):
+            HardwareDispatcher.turn(node, .79)
+    node.spin_client.send_goal_async.assert_not_called()
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_frozen_encoder_stamp_cancels_spin_even_if_pc_clock_steps_back(confirmed):
+    node, guard, _, _ = setup_guard()
+    node.guard = guard
+    node.cancel_requested = False
+    node.active_goal = None
+    goal = Mock()
+    result = goal.get_result_async.return_value
+    result.done.return_value = False
+    if confirmed:
+        node.wait.return_value = SimpleNamespace(status=GoalStatus.STATUS_CANCELED)
+    else:
+        node.wait.side_effect = TimeoutError()
+    elapsed = 0.
+
+    def advance(*args, **kwargs):
+        nonlocal elapsed
+        elapsed += kwargs['timeout_sec']
+        # The wall clock steps back, the same old message keeps arriving.
+        node.get_clock.return_value.now.return_value = Time(seconds=9.6)
+        guard.on_odom(odom_at(9.55))
+
+    with patch('room_navigation.navigation_guard.rclpy.spin_once', side_effect=advance), \
+            patch('room_navigation.navigation_guard.time.monotonic', side_effect=lambda: elapsed):
+        guard.on_odom(odom_at(9.55))
+        with pytest.raises(RuntimeError if confirmed else TimeoutError, match='/odom'):
+            RoomDispatcher.action_result(node, goal, 20, monitor_spin=True)
+    assert .4 <= elapsed <= .46
+    goal.cancel_goal_async.assert_called_once()
+    node.wait.assert_called_once_with(result, 2)
+    assert node.active_goal is None
+
+
+def test_advancing_feedback_allows_turn_and_centering():
+    from room_navigation.room_search import HardwareDispatcher
+    node, guard, _, _ = setup_guard()
+    node.guard = guard
+    node.cancel_requested = False
+    node.action_result = RoomDispatcher.action_result.__get__(node)
+    handle = node.wait.return_value = Mock()
+    result = handle.get_result_async.return_value
+    result.done.side_effect = [False] * 20 + [True]
+    result.result.return_value = SimpleNamespace(
+        status=GoalStatus.STATUS_SUCCEEDED, result=SimpleNamespace(error_code=0))
+    elapsed = 0.
+
+    def advance(*args, **kwargs):
+        nonlocal elapsed
+        elapsed += kwargs['timeout_sec']
+        node.get_clock.return_value.now.return_value = Time(seconds=10+elapsed)
+        guard.on_odom(odom_at(9.54+elapsed))
+
+    with patch('room_navigation.navigation_guard.rclpy.spin_once', side_effect=advance), \
+            patch('room_navigation.navigation_guard.time.monotonic', side_effect=lambda: elapsed):
+        HardwareDispatcher.turn(node, -.17)
+    assert elapsed >= 1
+    handle.cancel_goal_async.assert_not_called()
+    assert node.active_goal is None
+
+
+def test_no_odometry_never_sends_spin():
+    from room_navigation.room_search import HardwareDispatcher
+    node, guard, _, _ = setup_guard()
+    node.guard = guard
+    with patch('room_navigation.navigation_guard.rclpy.spin_once'), \
+            patch('room_navigation.navigation_guard.time.monotonic', side_effect=[0, .1, 1.1]):
+        with pytest.raises(RuntimeError, match='нет свежей одометрии'):
+            HardwareDispatcher.turn(node, .79)
+    node.spin_client.send_goal_async.assert_not_called()
+
+
+def test_operator_stop_during_monitored_spin_cancels_once():
+    node, guard, _, _ = setup_guard()
+    node.guard = guard
+    node.any_object = node.busy = True
+    node.cancel_requested = False
+    node.check_cancel = RoomDispatcher.check_cancel.__get__(node)
+    handle = Mock()
+    handle.get_result_async.return_value.done.return_value = False
+    guard.on_odom(odom_at(10))
+
+    def stop(*args, **kwargs):
+        RoomDispatcher.on_command(node, SimpleNamespace(data='Стоп'))
+
+    with patch('room_navigation.navigation_guard.rclpy.spin_once', side_effect=stop):
+        with pytest.raises(MissionCanceled):
+            RoomDispatcher.action_result(node, handle, 20, monitor_spin=True)
+    handle.cancel_goal_async.assert_called_once()
+    assert node.active_goal is None

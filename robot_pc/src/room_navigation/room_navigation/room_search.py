@@ -144,13 +144,15 @@ class HardwareDispatcher(RoomDispatcher):
         self.check_cancel()
         if not self.spin_client.wait_for_server(timeout_sec=2):
             raise RuntimeError('Nav2 Spin недоступен')
+        self.guard.require_spin_odom()
+        self.check_cancel()
         goal = Spin.Goal()
         goal.target_yaw = angle
         goal.time_allowance.sec = 15
         handle = self.wait(self.spin_client.send_goal_async(goal), 5)
         if not handle.accepted:
             raise RuntimeError('Nav2 отклонил поворот')
-        reply = self.action_result(handle, 20)
+        reply = self.action_result(handle, 20, monitor_spin=True)
         if reply.status != GoalStatus.STATUS_SUCCEEDED or reply.result.error_code:
             raise RuntimeError(f'Поворот прерван, Nav2 {reply.result.error_code}')
 

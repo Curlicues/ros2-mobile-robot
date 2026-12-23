@@ -14,6 +14,10 @@ class Mission:
     action: str
     target: str | None = None
 
+    def as_intent(self):
+        """Use the model's field names for the validated command and its context."""
+        return {'action': self.action, 'room': self.room, 'object': self.target}
+
 
 def request_json(url, model, name, properties, messages):
     schema = {'type': 'object', 'properties': properties, 'required': list(properties),
@@ -53,7 +57,13 @@ def parse_mission(text, rooms, previous, mode, model_url, model_name, *, search=
             rules += 'Доступны только поездки. '
         elif not any_object:
             rules += 'Для поиска поддерживается только зелёный куб, object="зелёный куб". '
-        context = {'rooms': catalog, 'previous': vars(previous) if previous else None}
+        if search and previous and previous.action == 'find':
+            rules += ('Просьба проверить другую комнату без указания нового предмета '
+                      '(«теперь проверь в …», «поищи ещё в …») — явное продолжение поиска. '
+                      'В этом случае верни action="find", room из новой команды, '
+                      'а object скопируй из previous.object со всеми признаками. '
+                      'Обычная поездка в другую комнату остаётся go. ')
+        context = {'rooms': catalog, 'previous': previous.as_intent() if previous else None}
         intent = request_json(model_url, model_name, 'room_mission', properties, [
             {'role': 'system', 'content': rules + json.dumps(context, ensure_ascii=False)},
             {'role': 'user', 'content': text}])

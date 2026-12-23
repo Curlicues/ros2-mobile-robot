@@ -16,7 +16,7 @@ setup(
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
         (os.path.join('share', package_name, 'maps'), ['maps/2_floor.posegraph', 'maps/2_floor.data', 'maps/2_floor_rooms.yaml']),
     ],
-    install_requires=['setuptools'],
+    install_requires=['setuptools', 'PyYAML'],
     zip_safe=True,
     maintainer='delchik',
     maintainer_email='hadievadel@gmail.com',
@@ -29,6 +29,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'command_demo = launchers.command_demo:main',
         ],
     },
 )
